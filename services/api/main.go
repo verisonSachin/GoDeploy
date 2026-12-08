@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -245,7 +246,30 @@ func main() {
 		os.Exit(1)
 	}
 
-	router, err := buildRouter(cfg, logger, newDefaultDependencies())
+	var deps appDependencies
+	var database *sql.DB
+	if cfg.DatabaseURL == "" {
+		logger.Warn("no database configured; all data is kept in memory and lost on restart")
+		deps = newDefaultDependencies()
+	} else {
+		database, err = openDatabase(context.Background(), cfg.DatabaseURL, logger)
+		if err != nil {
+			logger.Error("failed to initialize database", "error", err)
+			os.Exit(1)
+		}
+		defer database.Close()
+		deps, err = newDatabaseDependencies(cfg, database)
+		if err != nil {
+			logger.Error("failed to initialize services", "error", err)
+			os.Exit(1)
+		}
+	}
+	if err := ensureAdmin(context.Background(), deps, os.Getenv("GODEPLOY_ADMIN_EMAIL"), os.Getenv("GODEPLOY_ADMIN_PASSWORD"), logger); err != nil {
+		logger.Error("failed to create admin account", "error", err)
+		os.Exit(1)
+	}
+
+	router, err := buildRouter(cfg, logger, deps)
 	if err != nil {
 		logger.Error("failed to build HTTP router", "error", err)
 		os.Exit(1)

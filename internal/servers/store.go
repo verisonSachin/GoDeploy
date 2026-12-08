@@ -374,20 +374,20 @@ func (s *SQLStore) CreateServer(ctx context.Context, srv Server) (Server, error)
 			host_key_fingerprint, state, os_distro, os_version, arch,
 			cpu_cores, memory_bytes, disk_total_bytes, disk_free_bytes,
 			agent_version, desired_agent_version, last_heartbeat_at,
-			bootstrap_approved_at, bootstrap_approved_by, created_at, updated_at
+			bootstrap_approved_at, bootstrap_approved_by, created_at, updated_at, known_hosts_line
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10, $11, $12,
 			$13, $14, $15, $16,
 			$17, $18, $19,
-			$20, $21, $22, $23
+			$20, $21, $22, $23, $24
 		)
 	`,
 		srv.ID, srv.OrganizationID, nullableUUID(srv.ProjectID), srv.Name, srv.Host, srv.SSHPort, srv.SSHUser,
 		srv.HostKeyFingerprint, string(srv.State), srv.OSDistro, srv.OSVersion, srv.Arch,
 		srv.CPUCores, srv.MemoryBytes, srv.DiskTotalBytes, srv.DiskFreeBytes,
 		srv.AgentVersion, srv.DesiredAgentVersion, srv.LastHeartbeatAt,
-		srv.BootstrapApprovedAt, nullableUUID(srv.BootstrapApprovedBy), srv.CreatedAt, srv.UpdatedAt,
+		srv.BootstrapApprovedAt, nullableUUID(srv.BootstrapApprovedBy), srv.CreatedAt, srv.UpdatedAt, srv.KnownHostsLine,
 	)
 	if err != nil {
 		return Server{}, fmt.Errorf("insert server: %w", err)
@@ -402,7 +402,7 @@ func (s *SQLStore) GetServer(ctx context.Context, orgID, serverID string) (Serve
 			host_key_fingerprint, state, os_distro, os_version, arch,
 			cpu_cores, memory_bytes, disk_total_bytes, disk_free_bytes,
 			agent_version, desired_agent_version, last_heartbeat_at,
-			bootstrap_approved_at, COALESCE(bootstrap_approved_by::text, ''), created_at, updated_at
+			bootstrap_approved_at, COALESCE(bootstrap_approved_by::text, ''), created_at, updated_at, known_hosts_line
 		FROM servers
 		WHERE id = $1 AND organization_id = $2
 	`, serverID, orgID)
@@ -416,7 +416,7 @@ func (s *SQLStore) GetServerByID(ctx context.Context, serverID string) (Server, 
 			host_key_fingerprint, state, os_distro, os_version, arch,
 			cpu_cores, memory_bytes, disk_total_bytes, disk_free_bytes,
 			agent_version, desired_agent_version, last_heartbeat_at,
-			bootstrap_approved_at, COALESCE(bootstrap_approved_by::text, ''), created_at, updated_at
+			bootstrap_approved_at, COALESCE(bootstrap_approved_by::text, ''), created_at, updated_at, known_hosts_line
 		FROM servers
 		WHERE id = $1
 	`, serverID)
@@ -430,7 +430,7 @@ func (s *SQLStore) ListServers(ctx context.Context, orgID string) ([]Server, err
 			host_key_fingerprint, state, os_distro, os_version, arch,
 			cpu_cores, memory_bytes, disk_total_bytes, disk_free_bytes,
 			agent_version, desired_agent_version, last_heartbeat_at,
-			bootstrap_approved_at, COALESCE(bootstrap_approved_by::text, ''), created_at, updated_at
+			bootstrap_approved_at, COALESCE(bootstrap_approved_by::text, ''), created_at, updated_at, known_hosts_line
 		FROM servers
 		WHERE organization_id = $1
 		ORDER BY created_at ASC
@@ -473,14 +473,15 @@ func (s *SQLStore) UpdateServer(ctx context.Context, srv Server) error {
 			last_heartbeat_at = $19,
 			bootstrap_approved_at = $20,
 			bootstrap_approved_by = $21,
-			updated_at = $22
+			updated_at = $22,
+			known_hosts_line = $23
 		WHERE id = $1 AND organization_id = $2
 	`,
 		srv.ID, srv.OrganizationID, nullableUUID(srv.ProjectID), srv.Name, srv.Host, srv.SSHPort, srv.SSHUser,
 		srv.HostKeyFingerprint, string(srv.State), srv.OSDistro, srv.OSVersion, srv.Arch,
 		srv.CPUCores, srv.MemoryBytes, srv.DiskTotalBytes, srv.DiskFreeBytes,
 		srv.AgentVersion, srv.DesiredAgentVersion, srv.LastHeartbeatAt,
-		srv.BootstrapApprovedAt, nullableUUID(srv.BootstrapApprovedBy), srv.UpdatedAt,
+		srv.BootstrapApprovedAt, nullableUUID(srv.BootstrapApprovedBy), srv.UpdatedAt, srv.KnownHostsLine,
 	)
 	if err != nil {
 		return fmt.Errorf("update server: %w", err)
@@ -738,7 +739,7 @@ func scanServer(row rowScanner) (Server, error) {
 		&srv.HostKeyFingerprint, &state, &srv.OSDistro, &srv.OSVersion, &srv.Arch,
 		&srv.CPUCores, &srv.MemoryBytes, &srv.DiskTotalBytes, &srv.DiskFreeBytes,
 		&srv.AgentVersion, &srv.DesiredAgentVersion, &lastHB,
-		&approvedAt, &srv.BootstrapApprovedBy, &srv.CreatedAt, &srv.UpdatedAt,
+		&approvedAt, &srv.BootstrapApprovedBy, &srv.CreatedAt, &srv.UpdatedAt, &srv.KnownHostsLine,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Server{}, ErrServerNotFound

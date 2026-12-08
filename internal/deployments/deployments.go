@@ -362,7 +362,7 @@ func (s *SQLStore) GetByOperation(ctx context.Context, opID string) (Deployment,
 func (s *SQLStore) List(ctx context.Context, orgID, appID string) ([]Deployment, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id::text, organization_id::text, project_id::text, application_id::text,
 		server_id::text, operation_id::text, image_ref, previous_image, state, error_message, created_at, updated_at, completed_at
-		FROM deployments WHERE organization_id=$1 AND ($2='' OR application_id=$2) ORDER BY created_at DESC`, orgID, appID)
+		FROM deployments WHERE organization_id=$1 AND ($2='' OR application_id::text=$2) ORDER BY created_at DESC`, orgID, appID)
 	if err != nil {
 		return nil, err
 	}

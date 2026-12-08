@@ -641,16 +641,25 @@ func (s *SQLStore) Create(ctx context.Context, app Application) error {
 	if err != nil {
 		return err
 	}
+	domains, err := json.Marshal(app.Domains)
+	if err != nil {
+		return err
+	}
+	hooks, err := json.Marshal(app.MigrationHooks)
+	if err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, `INSERT INTO applications (
 		id, organization_id, project_id, server_id, slug, name, repository_url, branch, build_mode,
 		dockerfile_path, build_context, package, cgo_enabled, cgo_runtime_libraries, image_ref,
 		registry, container_port, health_check_path, restart_policy, cpu_limit, memory_limit,
-		storage_paths, created_at, updated_at
-	) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23,$24)
+		storage_paths, created_at, updated_at, domains, pre_deploy_backup, backup_sqlite_path, backup_destination, migration_hooks
+	) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23,$24,$25::jsonb,$26,$27,$28,$29::jsonb)
 	ON CONFLICT (organization_id, project_id, slug) DO NOTHING`,
 		app.ID, app.OrganizationID, app.ProjectID, app.ServerID, app.Slug, app.Name, app.RepositoryURL, app.Branch,
 		app.BuildMode, app.DockerfilePath, app.BuildContext, app.Package, app.CGOEnabled, string(libs), app.ImageRef,
-		app.Registry, app.ContainerPort, app.HealthCheck, app.RestartPolicy, app.CPULimit, app.MemoryLimit, string(paths), app.CreatedAt, app.UpdatedAt)
+		app.Registry, app.ContainerPort, app.HealthCheck, app.RestartPolicy, app.CPULimit, app.MemoryLimit, string(paths), app.CreatedAt, app.UpdatedAt,
+		string(domains), app.PreDeployBackup, app.BackupSQLitePath, app.BackupDestination, string(hooks))
 	if err != nil {
 		return err
 	}
@@ -667,7 +676,8 @@ func (s *SQLStore) Create(ctx context.Context, app Application) error {
 func (s *SQLStore) Get(ctx context.Context, orgID, appID string) (Application, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT id::text, organization_id::text, project_id::text, server_id::text, slug, name, repository_url, branch, build_mode,
 		dockerfile_path, build_context, package, cgo_enabled, cgo_runtime_libraries, image_ref, registry, container_port,
-		health_check_path, restart_policy, cpu_limit, memory_limit, storage_paths, created_at, updated_at
+		health_check_path, restart_policy, cpu_limit, memory_limit, storage_paths, created_at, updated_at,
+		domains, pre_deploy_backup, backup_sqlite_path, backup_destination, migration_hooks
 		FROM applications WHERE organization_id=$1 AND id=$2`, orgID, appID)
 	app, err := scanApplication(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -679,8 +689,9 @@ func (s *SQLStore) Get(ctx context.Context, orgID, appID string) (Application, e
 func (s *SQLStore) List(ctx context.Context, orgID, projectID string) ([]Application, error) {
 	query := `SELECT id::text, organization_id::text, project_id::text, server_id::text, slug, name, repository_url, branch, build_mode,
 		dockerfile_path, build_context, package, cgo_enabled, cgo_runtime_libraries, image_ref, registry, container_port,
-		health_check_path, restart_policy, cpu_limit, memory_limit, storage_paths, created_at, updated_at
-		FROM applications WHERE organization_id=$1 AND ($2='' OR project_id=$2) ORDER BY created_at`
+		health_check_path, restart_policy, cpu_limit, memory_limit, storage_paths, created_at, updated_at,
+		domains, pre_deploy_backup, backup_sqlite_path, backup_destination, migration_hooks
+		FROM applications WHERE organization_id=$1 AND ($2='' OR project_id::text=$2) ORDER BY created_at`
 	rows, err := s.db.QueryContext(ctx, query, orgID, projectID)
 	if err != nil {
 		return nil, err
@@ -706,13 +717,23 @@ func (s *SQLStore) Update(ctx context.Context, app Application) error {
 	if err != nil {
 		return err
 	}
+	domains, err := json.Marshal(app.Domains)
+	if err != nil {
+		return err
+	}
+	hooks, err := json.Marshal(app.MigrationHooks)
+	if err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, `UPDATE applications SET server_id=$3, name=$4, repository_url=$5, branch=$6, build_mode=$7,
 		dockerfile_path=$8, build_context=$9, package=$10, cgo_enabled=$11, cgo_runtime_libraries=$12::jsonb,
 		image_ref=$13, registry=$14, container_port=$15, health_check_path=$16, restart_policy=$17, cpu_limit=$18,
-		memory_limit=$19, storage_paths=$20::jsonb, updated_at=$21 WHERE organization_id=$1 AND id=$2`,
+		memory_limit=$19, storage_paths=$20::jsonb, updated_at=$21, domains=$22::jsonb, pre_deploy_backup=$23,
+		backup_sqlite_path=$24, backup_destination=$25, migration_hooks=$26::jsonb WHERE organization_id=$1 AND id=$2`,
 		app.OrganizationID, app.ID, app.ServerID, app.Name, app.RepositoryURL, app.Branch, app.BuildMode,
 		app.DockerfilePath, app.BuildContext, app.Package, app.CGOEnabled, string(libs), app.ImageRef,
-		app.Registry, app.ContainerPort, app.HealthCheck, app.RestartPolicy, app.CPULimit, app.MemoryLimit, string(paths), app.UpdatedAt)
+		app.Registry, app.ContainerPort, app.HealthCheck, app.RestartPolicy, app.CPULimit, app.MemoryLimit, string(paths), app.UpdatedAt,
+		string(domains), app.PreDeployBackup, app.BackupSQLitePath, app.BackupDestination, string(hooks))
 	if err != nil {
 		return err
 	}
@@ -785,11 +806,12 @@ type scanner interface {
 
 func scanApplication(row scanner) (Application, error) {
 	var app Application
-	var libsJSON, pathsJSON []byte
+	var libsJSON, pathsJSON, domainsJSON, hooksJSON []byte
 	err := row.Scan(&app.ID, &app.OrganizationID, &app.ProjectID, &app.ServerID, &app.Slug, &app.Name,
 		&app.RepositoryURL, &app.Branch, &app.BuildMode, &app.DockerfilePath, &app.BuildContext, &app.Package,
 		&app.CGOEnabled, &libsJSON, &app.ImageRef, &app.Registry, &app.ContainerPort, &app.HealthCheck,
-		&app.RestartPolicy, &app.CPULimit, &app.MemoryLimit, &pathsJSON, &app.CreatedAt, &app.UpdatedAt)
+		&app.RestartPolicy, &app.CPULimit, &app.MemoryLimit, &pathsJSON, &app.CreatedAt, &app.UpdatedAt,
+		&domainsJSON, &app.PreDeployBackup, &app.BackupSQLitePath, &app.BackupDestination, &hooksJSON)
 	if err != nil {
 		return Application{}, err
 	}
@@ -797,6 +819,12 @@ func scanApplication(row scanner) (Application, error) {
 		return Application{}, err
 	}
 	if err := json.Unmarshal(pathsJSON, &app.StoragePaths); err != nil {
+		return Application{}, err
+	}
+	if err := json.Unmarshal(domainsJSON, &app.Domains); err != nil {
+		return Application{}, err
+	}
+	if err := json.Unmarshal(hooksJSON, &app.MigrationHooks); err != nil {
 		return Application{}, err
 	}
 	return app, nil
