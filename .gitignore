@@ -1,0 +1,29 @@
+# Binaries and build artifacts
+/bin/
+/dist/
+*.exe
+*.out
+coverage.out
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local data and volumes
+/tmp/
+/data/
+*.db
+*.sqlite
+*.sqlite3
+docs/
+.github/

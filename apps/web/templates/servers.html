@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="panel">
+  <h3>Managed Servers</h3>
+  {{if .Servers}}
+  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.9rem;">
+    <thead>
+      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
+        <th style="padding:0.5rem;">Name</th>
+        <th style="padding:0.5rem;">Host</th>
+        <th style="padding:0.5rem;">State</th>
+        <th style="padding:0.5rem;">OS / Arch</th>
+        <th style="padding:0.5rem;">Agent</th>
+        <th style="padding:0.5rem;">Last Heartbeat</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Servers}}
+      <tr style="border-bottom:1px solid var(--border);">
+        <td style="padding:0.5rem;"><a href="/servers/{{.ID}}" style="color:var(--accent); text-decoration:none; font-weight:600;">{{.Name}}</a></td>
+        <td style="padding:0.5rem;"><code>{{.Host}}:{{.SSHPort}}</code></td>
+        <td style="padding:0.5rem;"><span class="badge">{{.State}}</span></td>
+        <td style="padding:0.5rem;">{{if .OSDistro}}{{.OSDistro}} {{.OSVersion}} ({{.Arch}}){{else}}Pending preflight{{end}}</td>
+        <td style="padding:0.5rem;">{{if .AgentVersion}}{{.AgentVersion}}{{else}}—{{end}}</td>
+        <td style="padding:0.5rem;">{{if .LastHeartbeatAt}}{{.LastHeartbeatAt}}{{else}}—{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc">No managed servers registered for the active workspace session.</p>
+  {{end}}
+</div>
+{{end}}

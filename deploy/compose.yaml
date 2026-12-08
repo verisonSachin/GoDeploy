@@ -1,0 +1,52 @@
+# Self-hosted GoDeploy control-plane deployment stack.
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-godeploy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-godeploy}
+    volumes:
+      - godeploy_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-godeploy} -d ${POSTGRES_DB:-godeploy}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GODEPLOY_ENV: ${GODEPLOY_ENV:-production}
+      GODEPLOY_HTTP_ADDR: ":8080"
+      GODEPLOY_DATABASE_URL: ${GODEPLOY_DATABASE_URL:?set GODEPLOY_DATABASE_URL}
+      GODEPLOY_ENCRYPTION_KEY: ${GODEPLOY_ENCRYPTION_KEY:?set 64-char hex key}
+      GODEPLOY_LOG_LEVEL: ${GODEPLOY_LOG_LEVEL:-info}
+      GODEPLOY_LOG_FORMAT: ${GODEPLOY_LOG_FORMAT:-json}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  scheduler:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.scheduler
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GODEPLOY_ENV: ${GODEPLOY_ENV:-production}
+      GODEPLOY_DATABASE_URL: ${GODEPLOY_DATABASE_URL:?set GODEPLOY_DATABASE_URL}
+      GODEPLOY_ENCRYPTION_KEY: ${GODEPLOY_ENCRYPTION_KEY:?set 64-char hex key}
+      GODEPLOY_LOG_LEVEL: ${GODEPLOY_LOG_LEVEL:-info}
+      GODEPLOY_LOG_FORMAT: ${GODEPLOY_LOG_FORMAT:-json}
+
+volumes:
+  godeploy_pgdata:

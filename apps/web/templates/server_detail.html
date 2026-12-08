@@ -1,0 +1,175 @@
+{{define "content"}}
+<div class="cards">
+  <article class="card">
+    <h2>Server Status</h2>
+    <p class="metric">{{.Detail.Server.State}}</p>
+    <p class="desc">{{.Detail.Server.Name}} — <code>{{.Detail.Server.Host}}:{{.Detail.Server.SSHPort}}</code> (SSH user: <code>{{.Detail.Server.SSHUser}}</code>)</p>
+  </article>
+  <article class="card">
+    <h2>Platform &amp; Agent</h2>
+    <p class="metric">{{if .Detail.Server.OSDistro}}{{.Detail.Server.OSDistro}} {{.Detail.Server.OSVersion}}{{else}}Pending{{end}}</p>
+    <p class="desc">Arch: {{if .Detail.Server.Arch}}{{.Detail.Server.Arch}}{{else}}unknown{{end}} · Agent: {{if .Detail.Server.AgentVersion}}{{.Detail.Server.AgentVersion}}{{else}}not enrolled{{end}}</p>
+  </article>
+  <article class="card">
+    <h2>SSH Keys &amp; Policy</h2>
+    <p class="metric">{{.Detail.AuthorizedKeyCount}} Public Keys</p>
+    <p class="desc">Desired Port: {{.Detail.DesiredSSH.Port}} · Password Auth: {{if .Detail.DesiredSSH.PasswordAuthentication}}enabled{{else}}disabled{{end}} · Root Login: {{if .Detail.DesiredSSH.PermitRootLogin}}{{.Detail.DesiredSSH.PermitRootLogin}}{{else}}unset{{end}}</p>
+  </article>
+  <article class="card">
+    <h2>Docker Engine</h2>
+    <p class="metric">{{if .Detail.DesiredDocker.Installed}}Configured{{else}}Not Configured{{end}}</p>
+    <p class="desc">Observed: {{if .Detail.ObservedDocker.Installed}}Installed ({{.Detail.ObservedDocker.EngineVersion}}){{else}}Pending inspection{{end}} · Log rotation: {{if .Detail.DesiredDocker.LogRotationConfigured}}{{.Detail.DesiredDocker.LogMaxSize}} / {{.Detail.DesiredDocker.LogMaxFile}} files{{else}}disabled{{end}}</p>
+  </article>
+</div>
+
+<div class="panel">
+  <h3>SSH Policy &amp; Authorized Public Keys</h3>
+  <p class="desc">
+    <strong>Desired:</strong> Port {{.Detail.DesiredSSH.Port}}, PermitRootLogin=<code>{{if .Detail.DesiredSSH.PermitRootLogin}}{{.Detail.DesiredSSH.PermitRootLogin}}{{else}}default{{end}}</code>, PasswordAuthentication={{.Detail.DesiredSSH.PasswordAuthentication}}, PubkeyAuthentication={{.Detail.DesiredSSH.PubkeyAuthentication}}<br>
+    <strong>Observed:</strong> Port {{.Detail.ObservedSSH.Port}}, ActiveUser=<code>{{if .Detail.ObservedSSH.ActiveSSHUser}}{{.Detail.ObservedSSH.ActiveSSHUser}}{{else}}{{.Detail.Server.SSHUser}}{{end}}</code>, AuthorizedKeys={{.Detail.ObservedSSH.AuthorizedKeyCount}}
+  </p>
+  {{if .Detail.SSHKeys}}
+  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.85rem;">
+    <thead>
+      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
+        <th style="padding:0.4rem;">User</th>
+        <th style="padding:0.4rem;">SHA-256 Fingerprint</th>
+        <th style="padding:0.4rem;">Comment</th>
+        <th style="padding:0.4rem;">Verified</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Detail.SSHKeys}}
+      <tr style="border-bottom:1px solid var(--border);">
+        <td style="padding:0.4rem;"><code>{{.Username}}</code></td>
+        <td style="padding:0.4rem;"><code>{{.Fingerprint}}</code></td>
+        <td style="padding:0.4rem;">{{.Comment}}</td>
+        <td style="padding:0.4rem;">{{.Verified}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc" style="margin-top:0.5rem;">No managed public SSH keys recorded yet.</p>
+  {{end}}
+</div>
+
+<div class="panel">
+  <h3>UFW Firewall Rules</h3>
+  <div style="margin:0.5rem 0 0.75rem; padding:0.75rem; border-radius:0.5rem; border:1px solid #854d0e; background:#422006; color:#fde047; font-size:0.85rem;">
+    <strong>Docker Loopback Security Notice:</strong> {{.Detail.DockerLoopbackWarning}}
+  </div>
+  <p class="desc">
+    <strong>Desired Enabled:</strong> {{.Detail.DesiredFirewall.Enabled}} ·
+    <strong>Observed Enabled:</strong> {{.Detail.ObservedFirewall.Enabled}}
+  </p>
+  {{if .Detail.FirewallRules}}
+  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.85rem;">
+    <thead>
+      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
+        <th style="padding:0.4rem;">Direction</th>
+        <th style="padding:0.4rem;">Action</th>
+        <th style="padding:0.4rem;">Protocol</th>
+        <th style="padding:0.4rem;">Port</th>
+        <th style="padding:0.4rem;">Source CIDR</th>
+        <th style="padding:0.4rem;">Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Detail.FirewallRules}}
+      <tr style="border-bottom:1px solid var(--border);">
+        <td style="padding:0.4rem;">{{.Direction}}</td>
+        <td style="padding:0.4rem;"><code>{{.Action}}</code></td>
+        <td style="padding:0.4rem;">{{.Protocol}}</td>
+        <td style="padding:0.4rem;">{{if .PortRange}}{{.PortRange}}{{else}}{{.Port}}{{end}}</td>
+        <td style="padding:0.4rem;"><code>{{if .SourceCIDR}}{{.SourceCIDR}}{{else}}any{{end}}</code></td>
+        <td style="padding:0.4rem;">{{.Description}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc" style="margin-top:0.5rem;">No firewall rules configured yet.</p>
+  {{end}}
+</div>
+
+<div class="panel">
+  <h3>Domain DNS Preflight</h3>
+  <p class="desc">Check that a domain resolves to this server before configuring a proxy or requesting a certificate. Required A/AAAA records are derived from the server address.</p>
+  <form id="domain-dns-preflight" data-endpoint="/api/v1/orgs/{{.Detail.Server.OrganizationID}}/servers/{{.Detail.Server.ID}}/domains/preflight" style="display:flex; gap:0.5rem; align-items:end; flex-wrap:wrap;">
+    <label style="display:flex; flex-direction:column; gap:0.25rem; font-size:0.85rem;">
+      <span>Hostname</span>
+      <input name="domain" required maxlength="253" placeholder="app.example.com" autocomplete="off" style="padding:0.5rem; border-radius:0.375rem; border:1px solid var(--border); background:#0f172a; color:var(--text);">
+    </label>
+    <button type="submit" style="padding:0.55rem 0.9rem; border-radius:0.375rem; border:none; background:var(--accent); color:#090d16; font-weight:600; cursor:pointer;">Check DNS</button>
+  </form>
+  <div id="domain-dns-result" role="status" aria-live="polite" class="desc" style="margin-top:0.75rem;"></div>
+</div>
+
+<div class="panel">
+  <h3>Nginx Reverse Proxy Sites</h3>
+  <p class="desc">
+    <strong>Desired Installed:</strong> {{.Detail.DesiredNginx.Installed}} ·
+    <strong>Observed Installed:</strong> {{.Detail.ObservedNginx.Installed}} (Running: {{.Detail.ObservedNginx.ServiceRunning}})
+  </p>
+  {{if .Detail.NginxSites}}
+  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.85rem;">
+    <thead>
+      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
+        <th style="padding:0.4rem;">Domain</th>
+        <th style="padding:0.4rem;">Upstream</th>
+        <th style="padding:0.4rem;">HTTPS</th>
+        <th style="padding:0.4rem;">Managed</th>
+        <th style="padding:0.4rem;">Config Path</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Detail.NginxSites}}
+      <tr style="border-bottom:1px solid var(--border);">
+        <td style="padding:0.4rem;"><strong>{{.Domain}}</strong></td>
+        <td style="padding:0.4rem;"><code>127.0.0.1:{{.UpstreamPort}}</code></td>
+        <td style="padding:0.4rem;">{{.EnableHTTPS}}</td>
+        <td style="padding:0.4rem;">{{.Managed}}</td>
+        <td style="padding:0.4rem;"><code>{{.ConfigPath}}</code></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc" style="margin-top:0.5rem;">No managed Nginx sites configured yet.</p>
+  {{end}}
+</div>
+
+<div class="panel">
+  <h3>TLS Certificates</h3>
+  {{if .Detail.Certificates}}
+  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.85rem;">
+    <thead>
+      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
+        <th style="padding:0.4rem;">Domain</th>
+        <th style="padding:0.4rem;">Issuer</th>
+        <th style="padding:0.4rem;">Status</th>
+        <th style="padding:0.4rem;">Staging</th>
+        <th style="padding:0.4rem;">Expires At</th>
+        <th style="padding:0.4rem;">Last Error</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Detail.Certificates}}
+      <tr style="border-bottom:1px solid var(--border);">
+        <td style="padding:0.4rem;"><strong>{{.Domain}}</strong></td>
+        <td style="padding:0.4rem;">{{.Issuer}}</td>
+        <td style="padding:0.4rem;"><span class="badge">{{.Status}}</span></td>
+        <td style="padding:0.4rem;">{{.Staging}}</td>
+        <td style="padding:0.4rem;">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}pending{{end}}</td>
+        <td style="padding:0.4rem;">{{if .LastError}}{{.LastError}}{{else}}—{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc" style="margin-top:0.5rem;">No TLS certificates issued or pending yet.</p>
+  {{end}}
+</div>
+<script src="/static/domain-preflight.js" defer></script>
+{{end}}

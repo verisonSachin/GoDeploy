@@ -1,0 +1,32 @@
+{{define "content"}}
+<div class="panel">
+  <h3>Applications</h3>
+  <p class="desc">Application configuration is scoped to a project and managed server. Environment secrets are encrypted and never returned in plaintext.</p>
+  {{if .Applications}}
+  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.9rem;">
+    <thead>
+      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
+        <th style="padding:0.5rem;">Application</th>
+        <th style="padding:0.5rem;">Project</th>
+        <th style="padding:0.5rem;">Repository / Branch</th>
+        <th style="padding:0.5rem;">Build</th>
+        <th style="padding:0.5rem;">Runtime</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Applications}}
+      <tr style="border-bottom:1px solid var(--border);">
+        <td style="padding:0.5rem;"><strong>{{.Name}}</strong><br><span class="desc">{{.Slug}}</span></td>
+        <td style="padding:0.5rem;">{{.Project}}</td>
+        <td style="padding:0.5rem;"><code>{{.RepositoryURL}}</code><br>{{.Branch}}</td>
+        <td style="padding:0.5rem;">{{.BuildMode}}</td>
+        <td style="padding:0.5rem;">127.0.0.1:{{.ContainerPort}}<br><span class="desc">{{.ImageRef}}</span></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc">No applications are configured for the active workspace session. Use the organization API to create an application in a project.</p>
+  {{end}}
+</div>
+{{end}}

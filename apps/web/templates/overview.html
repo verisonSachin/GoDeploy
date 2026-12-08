@@ -1,0 +1,28 @@
+{{define "content"}}
+<div class="cards">
+  <article class="card">
+    <h2>Platform Status</h2>
+    <p class="metric">Phase 1 Ready</p>
+    <p class="desc">Control plane, typed contracts, structured logging, migrations, and health checks initialized.</p>
+  </article>
+  <article class="card">
+    <h2>Target Baseline</h2>
+    <p class="metric">Ubuntu 24.04</p>
+    <p class="desc">Docker Compose, UFW, Nginx, Certbot, GitHub/GHCR, and SQLite-aware persistence.</p>
+  </article>
+  <article class="card">
+    <h2>Execution Security</h2>
+    <p class="metric">Typed Ops Only</p>
+    <p class="desc">No arbitrary browser shell execution. Privileged actions route through the durable operation engine.</p>
+  </article>
+</div>
+
+<div class="panel">
+  <h3>Health &amp; Readiness Endpoints</h3>
+  <ul>
+    <li><code>GET /healthz</code> — Process liveness probe</li>
+    <li><code>GET /readyz</code> — Dependency readiness probe</li>
+    <li><code>GET /partials/status</code> — HTMX partial status fragment</li>
+  </ul>
+</div>
+{{end}}

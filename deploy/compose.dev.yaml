@@ -1,0 +1,22 @@
+# Local development dependencies for GoDeploy control plane.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: godeploy-dev-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-godeploy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-godeploy_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-godeploy}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - godeploy_dev_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-godeploy} -d ${POSTGRES_DB:-godeploy}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  godeploy_dev_pgdata:

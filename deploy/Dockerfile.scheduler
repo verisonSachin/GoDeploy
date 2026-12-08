@@ -1,0 +1,15 @@
+FROM golang:1.27-alpine AS builder
+WORKDIR /src
+COPY go.work go.mod ./
+COPY pkg/contracts/ pkg/contracts/
+COPY services/agent/go.mod services/agent/go.mod
+COPY apps/ apps/
+COPY internal/ internal/
+COPY migrations/ migrations/
+COPY services/scheduler/ services/scheduler/
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/godeploy-scheduler ./services/scheduler
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/godeploy-scheduler /usr/local/bin/godeploy-scheduler
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/godeploy-scheduler"]
