@@ -102,9 +102,19 @@ func NewWithJournal(j *state.Journal) *Executor {
 	return NewWithDependencies(j, adapters.OSCommandRunner{}, adapters.OSFileSystem{})
 }
 
+// NewWithJournalAndKey creates an Executor backed by an optional journal and agent private key for unsealing deployment secrets.
+func NewWithJournalAndKey(j *state.Journal, agentPrivKeyPEM string) *Executor {
+	return NewWithDependenciesAndKey(j, adapters.OSCommandRunner{}, adapters.OSFileSystem{}, agentPrivKeyPEM)
+}
+
 // NewWithDependencies creates an Executor backed by an optional journal and explicit
 // CommandRunner/FileSystem adapters for Phase 5 host provisioning operations.
 func NewWithDependencies(j *state.Journal, runner adapters.CommandRunner, fs adapters.FileSystem) *Executor {
+	return NewWithDependenciesAndKey(j, runner, fs, "")
+}
+
+// NewWithDependenciesAndKey creates an Executor with an explicit agent private key for sealed secret unsealing.
+func NewWithDependenciesAndKey(j *state.Journal, runner adapters.CommandRunner, fs adapters.FileSystem, agentPrivKeyPEM string) *Executor {
 	e := &Executor{
 		seen:     make(map[string]contracts.OperationResult),
 		handlers: make(map[contracts.OperationType]HookHandler),
@@ -112,6 +122,9 @@ func NewWithDependencies(j *state.Journal, runner adapters.CommandRunner, fs ada
 		now:      time.Now,
 	}
 	prov := adapters.NewProvisioner(runner, fs)
+	if agentPrivKeyPEM != "" {
+		prov.SetAgentPrivateKeyPEM(agentPrivKeyPEM)
+	}
 	registerAdapter := func(op contracts.OperationType, fn func(context.Context, contracts.OperationEnvelope, adapters.Hooks) (contracts.OperationResult, error)) {
 		e.RegisterWithHooks(op, func(ctx context.Context, env contracts.OperationEnvelope, hooks ExecutionHooks) (contracts.OperationResult, error) {
 			return fn(ctx, env, adapters.Hooks{

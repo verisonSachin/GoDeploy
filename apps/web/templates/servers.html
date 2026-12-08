@@ -2,26 +2,26 @@
 <div class="panel">
   <h3>Managed Servers</h3>
   {{if .Servers}}
-  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.9rem;">
+  <table class="tbl">
     <thead>
-      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
-        <th style="padding:0.5rem;">Name</th>
-        <th style="padding:0.5rem;">Host</th>
-        <th style="padding:0.5rem;">State</th>
-        <th style="padding:0.5rem;">OS / Arch</th>
-        <th style="padding:0.5rem;">Agent</th>
-        <th style="padding:0.5rem;">Last Heartbeat</th>
+      <tr>
+        <th>Name</th>
+        <th>Host</th>
+        <th>State</th>
+        <th>OS / Arch</th>
+        <th>Agent</th>
+        <th>Last Heartbeat</th>
       </tr>
     </thead>
     <tbody>
       {{range .Servers}}
-      <tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:0.5rem;"><a href="/servers/{{.ID}}" style="color:var(--accent); text-decoration:none; font-weight:600;">{{.Name}}</a></td>
-        <td style="padding:0.5rem;"><code>{{.Host}}:{{.SSHPort}}</code></td>
-        <td style="padding:0.5rem;"><span class="badge">{{.State}}</span></td>
-        <td style="padding:0.5rem;">{{if .OSDistro}}{{.OSDistro}} {{.OSVersion}} ({{.Arch}}){{else}}Pending preflight{{end}}</td>
-        <td style="padding:0.5rem;">{{if .AgentVersion}}{{.AgentVersion}}{{else}}—{{end}}</td>
-        <td style="padding:0.5rem;">{{if .LastHeartbeatAt}}{{.LastHeartbeatAt}}{{else}}—{{end}}</td>
+      <tr>
+        <td><a href="/servers/{{.ID}}" style="color:var(--accent); text-decoration:none; font-weight:600;">{{.Name}}</a></td>
+        <td><code>{{.Host}}:{{.SSHPort}}</code></td>
+        <td><span class="badge">{{.State}}</span></td>
+        <td>{{if .OSDistro}}{{.OSDistro}} {{.OSVersion}} ({{.Arch}}){{else}}Pending preflight{{end}}</td>
+        <td>{{if .AgentVersion}}{{.AgentVersion}}{{else}}—{{end}}</td>
+        <td class="desc">{{if .LastHeartbeatAt}}{{.LastHeartbeatAt}}{{else}}—{{end}}</td>
       </tr>
       {{end}}
     </tbody>
@@ -30,4 +30,37 @@
   <p class="desc">No managed servers registered for the active workspace session.</p>
   {{end}}
 </div>
+
+{{if .OrganizationID}}
+<div class="panel">
+  <h3>Register Ubuntu 24.04 VPS</h3>
+  <p class="desc">Register a server with its verified SSH host-key SHA-256 fingerprint before running preflight inspection and agent bootstrap.</p>
+  <form id="register-server-form" data-org-id="{{.OrganizationID}}" class="form-grid">
+    <label class="field">
+      <span>Server Name</span>
+      <input name="name" class="input" required placeholder="prod-web-2">
+    </label>
+    <label class="field">
+      <span>Host / IP</span>
+      <input name="host" class="input" required placeholder="203.0.113.20">
+    </label>
+    <label class="field">
+      <span>SSH Port</span>
+      <input name="ssh_port" type="number" class="input" value="22" min="1" max="65535" required>
+    </label>
+    <label class="field">
+      <span>SSH User</span>
+      <input name="ssh_user" class="input" value="root" required>
+    </label>
+    <label class="field" style="grid-column: 1 / -1;">
+      <span>Host Key SHA-256 Fingerprint</span>
+      <input name="host_key_fingerprint" class="input" required placeholder="SHA256:...">
+    </label>
+    <div style="grid-column: 1 / -1; display:flex; gap:0.75rem; align-items:center;">
+      <button type="submit" class="btn">Register Server</button>
+      <span id="register-server-status" class="desc"></span>
+    </div>
+  </form>
+</div>
+{{end}}
 {{end}}

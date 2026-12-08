@@ -8,7 +8,45 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+	"time"
 )
+
+// PortProbe tests TCP reachability for HTTP/HTTPS preflight checks.
+type PortProbe interface {
+	CheckTCP(ctx context.Context, host string, port int) error
+}
+
+// NetPortProbe implements PortProbe via TCP dial.
+type NetPortProbe struct {
+	Timeout time.Duration
+}
+
+func (p NetPortProbe) CheckTCP(ctx context.Context, host string, port int) error {
+	timeout := p.Timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, fmt.Sprintf("%d", port)))
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+type PortReachabilityStatus struct {
+	Port      int    `json:"port"`
+	Reachable bool   `json:"reachable"`
+	Error     string `json:"error,omitempty"`
+}
+
+type DomainReachabilityResult struct {
+	ServerID     string                   `json:"server_id"`
+	Host         string                   `json:"host"`
+	Domain       string                   `json:"domain,omitempty"`
+	Ports        []PortReachabilityStatus `json:"ports"`
+	AllReachable bool                     `json:"all_reachable"`
+}
 
 // DNSResolver resolves hostnames to IP addresses for certificate issuance preflight checks.
 type DNSResolver interface {
@@ -287,4 +325,47 @@ func truncateSnippet(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen] + "..."
+}
+
+// CheckPortReachability verifies whether target host accepts TCP connections on each requested port.
+func CheckPortReachability(ctx context.Context, probe PortProbe, host, domain string, ports []int) DomainReachabilityResult {
+	if probe == nil {
+		probe = NetPortProbe{Timeout: 3 * time.Second}
+	}
+	if len(ports) == 0 {
+		ports = []int{80, 443}
+	}
+	res := DomainReachabilityResult{
+		Host:         strings.TrimSpace(host),
+		Domain:       strings.ToLower(strings.TrimSpace(domain)),
+		Ports:        make([]PortReachabilityStatus, 0, len(ports)),
+		AllReachable: true,
+	}
+	target := res.Host
+	if target == "" {
+		target = res.Domain
+	}
+	for _, port := range ports {
+		st := PortReachabilityStatus{Port: port}
+		if port < 1 || port > 65535 {
+			st.Error = "invalid port"
+			res.AllReachable = false
+			res.Ports = append(res.Ports, st)
+			continue
+		}
+		if target == "" {
+			st.Error = "no target host configured"
+			res.AllReachable = false
+			res.Ports = append(res.Ports, st)
+			continue
+		}
+		if err := probe.CheckTCP(ctx, target, port); err != nil {
+			st.Error = err.Error()
+			res.AllReachable = false
+		} else {
+			st.Reachable = true
+		}
+		res.Ports = append(res.Ports, st)
+	}
+	return res
 }

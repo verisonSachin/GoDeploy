@@ -1,0 +1,71 @@
+{{define "content"}}
+<div class="panel" id="orchestrator-live" data-poll-url="/partials/orchestrator">
+  <h3>Orchestrator &amp; Scheduler Status</h3>
+  <div id="orchestrator-partial-body">
+    <p class="desc">
+      <strong>Control-Plane Orchestrator:</strong> {{if .Orchestrator.WorkerID}}{{.Orchestrator.WorkerID}}{{else}}control-plane{{end}} ·
+      <strong>Status:</strong> <span style="color:var(--ok);">{{if .Orchestrator.Status}}{{.Orchestrator.Status}}{{else}}observing{{end}}</span> ·
+      <strong>Cycles:</strong> {{.Orchestrator.Cycles}}
+    </p>
+    <p class="desc" style="margin-top:0.35rem;">
+      <strong>Standalone Scheduler:</strong>
+      {{if .Orchestrator.ExternalReachable}}
+        <span style="color:var(--ok);">Live</span> at <code>{{.Orchestrator.ExternalURL}}</code> (<code>{{.Orchestrator.ExternalWorkerID}}</code>, {{.Orchestrator.ExternalCycles}} cycles)
+      {{else}}
+        Probing <code>{{.Orchestrator.ExternalURL}}</code> (in-process orchestrator active)
+      {{end}}
+    </p>
+    <p class="desc" style="margin-top:0.35rem;">
+      <strong>Queue:</strong> Queued: <strong>{{.Orchestrator.QueuedCount}}</strong> · Running: <strong>{{.Orchestrator.RunningCount}}</strong> · Succeeded: <strong>{{.Orchestrator.SucceededCount}}</strong> · Failed: <strong>{{.Orchestrator.FailedCount}}</strong>
+    </p>
+  </div>
+</div>
+
+<div class="panel">
+  <h3>Durable Operations Queue</h3>
+  <p class="desc">All privileged server mutations and deployments run asynchronously as typed, schema-validated operations with lease recovery and log redaction.</p>
+  <div id="op-action-feedback" class="feedback" role="status" aria-live="polite"></div>
+  {{if .Operations}}
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Operation</th>
+        <th>Server</th>
+        <th>State</th>
+        <th>Attempts</th>
+        <th>Created</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Operations}}
+      <tr>
+        <td><code>{{.Type}}</code><br><span class="desc">{{.ID}}</span></td>
+        <td>{{.ServerName}}</td>
+        <td><span class="badge">{{.State}}</span>{{if .ErrorMessage}}<br><span class="desc" style="color:#fca5a5;">{{.ErrorMessage}}</span>{{end}}</td>
+        <td>{{.Attempt}} / {{.MaxAttempts}}</td>
+        <td class="desc">{{.CreatedAt}}</td>
+        <td>
+          <div style="display:flex; gap:0.4rem;">
+            <button type="button" class="btn secondary js-view-op-logs"
+              data-endpoint="/api/v1/orgs/{{.OrganizationID}}/operations/{{.ID}}/logs">Logs</button>
+            {{if .CanCancel}}
+            <button type="button" class="btn secondary js-cancel-op"
+              data-endpoint="/api/v1/orgs/{{.OrganizationID}}/operations/{{.ID}}/cancel">Cancel</button>
+            {{end}}
+          </div>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc" style="margin-top:0.5rem;">No operations recorded yet.</p>
+  {{end}}
+</div>
+
+<div class="panel" id="op-logs-panel" style="display:none;">
+  <h3>Operation Logs</h3>
+  <pre id="op-logs-output" style="background:#0f172a; padding:0.75rem; border-radius:0.375rem; overflow:auto; font-size:0.8rem; margin:0;"></pre>
+</div>
+{{end}}

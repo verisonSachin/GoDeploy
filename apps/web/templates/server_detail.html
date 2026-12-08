@@ -29,22 +29,22 @@
     <strong>Observed:</strong> Port {{.Detail.ObservedSSH.Port}}, ActiveUser=<code>{{if .Detail.ObservedSSH.ActiveSSHUser}}{{.Detail.ObservedSSH.ActiveSSHUser}}{{else}}{{.Detail.Server.SSHUser}}{{end}}</code>, AuthorizedKeys={{.Detail.ObservedSSH.AuthorizedKeyCount}}
   </p>
   {{if .Detail.SSHKeys}}
-  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.85rem;">
+  <table class="tbl">
     <thead>
-      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
-        <th style="padding:0.4rem;">User</th>
-        <th style="padding:0.4rem;">SHA-256 Fingerprint</th>
-        <th style="padding:0.4rem;">Comment</th>
-        <th style="padding:0.4rem;">Verified</th>
+      <tr>
+        <th>User</th>
+        <th>SHA-256 Fingerprint</th>
+        <th>Comment</th>
+        <th>Verified</th>
       </tr>
     </thead>
     <tbody>
       {{range .Detail.SSHKeys}}
-      <tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:0.4rem;"><code>{{.Username}}</code></td>
-        <td style="padding:0.4rem;"><code>{{.Fingerprint}}</code></td>
-        <td style="padding:0.4rem;">{{.Comment}}</td>
-        <td style="padding:0.4rem;">{{.Verified}}</td>
+      <tr>
+        <td><code>{{.Username}}</code></td>
+        <td><code>{{.Fingerprint}}</code></td>
+        <td>{{.Comment}}</td>
+        <td>{{.Verified}}</td>
       </tr>
       {{end}}
     </tbody>
@@ -64,26 +64,26 @@
     <strong>Observed Enabled:</strong> {{.Detail.ObservedFirewall.Enabled}}
   </p>
   {{if .Detail.FirewallRules}}
-  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.85rem;">
+  <table class="tbl">
     <thead>
-      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
-        <th style="padding:0.4rem;">Direction</th>
-        <th style="padding:0.4rem;">Action</th>
-        <th style="padding:0.4rem;">Protocol</th>
-        <th style="padding:0.4rem;">Port</th>
-        <th style="padding:0.4rem;">Source CIDR</th>
-        <th style="padding:0.4rem;">Description</th>
+      <tr>
+        <th>Direction</th>
+        <th>Action</th>
+        <th>Protocol</th>
+        <th>Port</th>
+        <th>Source CIDR</th>
+        <th>Description</th>
       </tr>
     </thead>
     <tbody>
       {{range .Detail.FirewallRules}}
-      <tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:0.4rem;">{{.Direction}}</td>
-        <td style="padding:0.4rem;"><code>{{.Action}}</code></td>
-        <td style="padding:0.4rem;">{{.Protocol}}</td>
-        <td style="padding:0.4rem;">{{if .PortRange}}{{.PortRange}}{{else}}{{.Port}}{{end}}</td>
-        <td style="padding:0.4rem;"><code>{{if .SourceCIDR}}{{.SourceCIDR}}{{else}}any{{end}}</code></td>
-        <td style="padding:0.4rem;">{{.Description}}</td>
+      <tr>
+        <td>{{.Direction}}</td>
+        <td><code>{{.Action}}</code></td>
+        <td>{{.Protocol}}</td>
+        <td>{{if .PortRange}}{{.PortRange}}{{else}}{{.Port}}{{end}}</td>
+        <td><code>{{if .SourceCIDR}}{{.SourceCIDR}}{{else}}any{{end}}</code></td>
+        <td>{{.Description}}</td>
       </tr>
       {{end}}
     </tbody>
@@ -94,16 +94,19 @@
 </div>
 
 <div class="panel">
-  <h3>Domain DNS Preflight</h3>
-  <p class="desc">Check that a domain resolves to this server before configuring a proxy or requesting a certificate. Required A/AAAA records are derived from the server address.</p>
-  <form id="domain-dns-preflight" data-endpoint="/api/v1/orgs/{{.Detail.Server.OrganizationID}}/servers/{{.Detail.Server.ID}}/domains/preflight" style="display:flex; gap:0.5rem; align-items:end; flex-wrap:wrap;">
-    <label style="display:flex; flex-direction:column; gap:0.25rem; font-size:0.85rem;">
+  <h3>Domain DNS Preflight &amp; Port Reachability</h3>
+  <p class="desc">Check that a domain resolves to this server and verify TCP ports 80/443 are reachable before issuing TLS certificates. Required A/AAAA records are derived from the server address.</p>
+  <form id="domain-dns-preflight" data-endpoint="/api/v1/orgs/{{.Detail.Server.OrganizationID}}/servers/{{.Detail.Server.ID}}/domains/preflight" style="display:flex; gap:0.5rem; align-items:end; flex-wrap:wrap; margin-top:0.5rem;">
+    <label class="field">
       <span>Hostname</span>
-      <input name="domain" required maxlength="253" placeholder="app.example.com" autocomplete="off" style="padding:0.5rem; border-radius:0.375rem; border:1px solid var(--border); background:#0f172a; color:var(--text);">
+      <input name="domain" class="input" required maxlength="253" placeholder="app.example.com" autocomplete="off">
     </label>
-    <button type="submit" style="padding:0.55rem 0.9rem; border-radius:0.375rem; border:none; background:var(--accent); color:#090d16; font-weight:600; cursor:pointer;">Check DNS</button>
+    <button type="submit" class="btn">Check DNS</button>
+    <button type="button" id="port-reachability-btn" class="btn secondary"
+      data-endpoint="/api/v1/orgs/{{.Detail.Server.OrganizationID}}/servers/{{.Detail.Server.ID}}/domains/reachability">Check Ports 80/443</button>
   </form>
   <div id="domain-dns-result" role="status" aria-live="polite" class="desc" style="margin-top:0.75rem;"></div>
+  <div id="port-reachability-result" role="status" aria-live="polite" class="desc" style="margin-top:0.5rem;"></div>
 </div>
 
 <div class="panel">
@@ -113,24 +116,24 @@
     <strong>Observed Installed:</strong> {{.Detail.ObservedNginx.Installed}} (Running: {{.Detail.ObservedNginx.ServiceRunning}})
   </p>
   {{if .Detail.NginxSites}}
-  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.85rem;">
+  <table class="tbl">
     <thead>
-      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
-        <th style="padding:0.4rem;">Domain</th>
-        <th style="padding:0.4rem;">Upstream</th>
-        <th style="padding:0.4rem;">HTTPS</th>
-        <th style="padding:0.4rem;">Managed</th>
-        <th style="padding:0.4rem;">Config Path</th>
+      <tr>
+        <th>Domain</th>
+        <th>Upstream</th>
+        <th>HTTPS</th>
+        <th>Managed</th>
+        <th>Config Path</th>
       </tr>
     </thead>
     <tbody>
       {{range .Detail.NginxSites}}
-      <tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:0.4rem;"><strong>{{.Domain}}</strong></td>
-        <td style="padding:0.4rem;"><code>127.0.0.1:{{.UpstreamPort}}</code></td>
-        <td style="padding:0.4rem;">{{.EnableHTTPS}}</td>
-        <td style="padding:0.4rem;">{{.Managed}}</td>
-        <td style="padding:0.4rem;"><code>{{.ConfigPath}}</code></td>
+      <tr>
+        <td><strong>{{.Domain}}</strong></td>
+        <td><code>127.0.0.1:{{.UpstreamPort}}</code></td>
+        <td>{{.EnableHTTPS}}</td>
+        <td>{{.Managed}}</td>
+        <td><code>{{.ConfigPath}}</code></td>
       </tr>
       {{end}}
     </tbody>
@@ -138,31 +141,57 @@
   {{else}}
   <p class="desc" style="margin-top:0.5rem;">No managed Nginx sites configured yet.</p>
   {{end}}
+
+  <form id="nginx-site-form" data-endpoint="/api/v1/orgs/{{.Detail.Server.OrganizationID}}/servers/{{.Detail.Server.ID}}/nginx/sites" class="form-grid" style="margin-top:1rem;">
+    <label class="field">
+      <span>Domain</span>
+      <input name="domain" class="input" required placeholder="app.example.com">
+    </label>
+    <label class="field">
+      <span>Upstream Loopback Port</span>
+      <input name="upstream_port" type="number" class="input" value="8080" min="1" max="65535" required>
+    </label>
+    <label class="field" style="justify-content:end;">
+      <span style="display:flex; gap:0.4rem; align-items:center;"><input name="enable_https" type="checkbox" checked> Enable HTTPS Redirect</span>
+    </label>
+    <div style="display:flex; align-items:end; gap:0.5rem;">
+      <button type="submit" class="btn">Configure Nginx Site</button>
+    </div>
+  </form>
+  <div id="nginx-site-feedback" class="feedback"></div>
 </div>
 
 <div class="panel">
-  <h3>TLS Certificates</h3>
+  <h3>TLS Certificates &amp; Renewal</h3>
   {{if .Detail.Certificates}}
-  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.85rem;">
+  <table class="tbl">
     <thead>
-      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
-        <th style="padding:0.4rem;">Domain</th>
-        <th style="padding:0.4rem;">Issuer</th>
-        <th style="padding:0.4rem;">Status</th>
-        <th style="padding:0.4rem;">Staging</th>
-        <th style="padding:0.4rem;">Expires At</th>
-        <th style="padding:0.4rem;">Last Error</th>
+      <tr>
+        <th>Domain</th>
+        <th>Issuer</th>
+        <th>Status</th>
+        <th>Staging</th>
+        <th>Expires At</th>
+        <th>Last Renewal Check</th>
+        <th>Last Error</th>
+        <th>Action</th>
       </tr>
     </thead>
     <tbody>
       {{range .Detail.Certificates}}
-      <tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:0.4rem;"><strong>{{.Domain}}</strong></td>
-        <td style="padding:0.4rem;">{{.Issuer}}</td>
-        <td style="padding:0.4rem;"><span class="badge">{{.Status}}</span></td>
-        <td style="padding:0.4rem;">{{.Staging}}</td>
-        <td style="padding:0.4rem;">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}pending{{end}}</td>
-        <td style="padding:0.4rem;">{{if .LastError}}{{.LastError}}{{else}}—{{end}}</td>
+      <tr>
+        <td><strong>{{.Domain}}</strong></td>
+        <td>{{.Issuer}}</td>
+        <td><span class="badge">{{.Status}}</span></td>
+        <td>{{.Staging}}</td>
+        <td class="desc">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}pending{{end}}</td>
+        <td class="desc">{{if .LastRenewalCheckAt}}{{.LastRenewalCheckAt}}{{else}}—{{end}}</td>
+        <td class="desc">{{if .LastError}}{{.LastError}}{{else}}—{{end}}</td>
+        <td>
+          <button type="button" class="btn secondary js-renew-test"
+            data-domain="{{.Domain}}"
+            data-endpoint="/api/v1/orgs/{{$.Detail.Server.OrganizationID}}/servers/{{$.Detail.Server.ID}}/certificates/renew-test">Renewal Dry-Run</button>
+        </td>
       </tr>
       {{end}}
     </tbody>
@@ -170,6 +199,24 @@
   {{else}}
   <p class="desc" style="margin-top:0.5rem;">No TLS certificates issued or pending yet.</p>
   {{end}}
+
+  <form id="cert-issue-form" data-endpoint="/api/v1/orgs/{{.Detail.Server.OrganizationID}}/servers/{{.Detail.Server.ID}}/certificates/issue" class="form-grid" style="margin-top:1rem;">
+    <label class="field">
+      <span>Domain</span>
+      <input name="domain" class="input" required placeholder="app.example.com">
+    </label>
+    <label class="field">
+      <span>ACME Contact Email</span>
+      <input name="email" type="email" class="input" required placeholder="ops@acme.test">
+    </label>
+    <label class="field" style="justify-content:end;">
+      <span style="display:flex; gap:0.4rem; align-items:center;"><input name="staging" type="checkbox" checked> Let's Encrypt Staging</span>
+    </label>
+    <div style="display:flex; align-items:end; gap:0.5rem;">
+      <button type="submit" class="btn">Issue TLS Certificate</button>
+    </div>
+  </form>
+  <div id="cert-feedback" class="feedback"></div>
 </div>
 <script src="/static/domain-preflight.js" defer></script>
 {{end}}

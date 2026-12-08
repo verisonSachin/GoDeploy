@@ -1,0 +1,34 @@
+{{define "content"}}
+<div class="panel">
+  <h3>Domains, Reverse Proxy &amp; TLS Certificates</h3>
+  <p class="desc">Aggregated application domains, managed Nginx virtual hosts, and Let's Encrypt certificate expiry across your managed servers.</p>
+  {{if .Domains}}
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Domain</th>
+        <th>Application</th>
+        <th>Server</th>
+        <th>Upstream</th>
+        <th>TLS Status</th>
+        <th>Expires</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Domains}}
+      <tr>
+        <td><strong>{{.Domain}}</strong></td>
+        <td>{{if .Application}}{{.Application}}{{else}}—{{end}}</td>
+        <td><a href="/servers/{{.ServerID}}" class="link">{{.ServerName}}</a></td>
+        <td>{{if .UpstreamPort}}<code>127.0.0.1:{{.UpstreamPort}}</code>{{else}}—{{end}}</td>
+        <td><span class="badge">{{if .CertStatus}}{{.CertStatus}}{{else}}unissued{{end}}</span>{{if .CertStaging}} <span class="desc">(staging)</span>{{end}}</td>
+        <td class="desc">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}—{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc" style="margin-top:0.5rem;">No domains or certificates configured yet. Open a server detail page to run DNS preflight, port reachability, and Nginx/Certbot setup.</p>
+  {{end}}
+</div>
+{{end}}

@@ -750,6 +750,21 @@ func (s *Service) RecordHeartbeat(
 	}, nil
 }
 
+// GetAgentPublicKeyPEM returns the enrolled, non-revoked agent's ECDSA public key PEM for sealing secrets.
+func (s *Service) GetAgentPublicKeyPEM(ctx context.Context, serverID string) (string, error) {
+	agent, err := s.store.GetAgentByServerID(ctx, strings.TrimSpace(serverID))
+	if err != nil {
+		return "", err
+	}
+	if agent.RevokedAt != nil {
+		return "", ErrAgentRevoked
+	}
+	if strings.TrimSpace(agent.PublicKeyPEM) == "" {
+		return "", ErrAgentUnauthorized
+	}
+	return agent.PublicKeyPEM, nil
+}
+
 // RevokeAgent immediately revokes the server's agent identity and marks the server Offline.
 func (s *Service) RevokeAgent(ctx context.Context, orgID, serverID, reason string, actor auth.Actor) error {
 	if err := auth.Authorize(actor, auth.PermServerManage, auth.Scope{OrganizationID: orgID}); err != nil {

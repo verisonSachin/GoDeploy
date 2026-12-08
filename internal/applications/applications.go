@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/godeploy/godeploy/internal/secrets"
+	"github.com/godeploy/godeploy/pkg/contracts"
 )
 
 var (
@@ -28,41 +29,48 @@ var (
 )
 
 var (
-	slugRegexp = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	envKeyRE   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-	imageRefRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,511}$`)
-	portRE     = regexp.MustCompile(`^[0-9]+([.][0-9]+)?$`)
-	branchRE   = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,256}$`)
-	packageRE  = regexp.MustCompile(`^(?:\./)?[A-Za-z0-9_./-]{1,256}$`)
-	repoSSHRE  = regexp.MustCompile(`^git@[A-Za-z0-9.-]+:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?$`)
-	cgoLibRE   = regexp.MustCompile(`^[A-Za-z0-9.+:-]{1,128}$`)
+	slugRegexp   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	envKeyRE     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	imageRefRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,511}$`)
+	portRE       = regexp.MustCompile(`^[0-9]+([.][0-9]+)?$`)
+	branchRE     = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,256}$`)
+	packageRE    = regexp.MustCompile(`^(?:\./)?[A-Za-z0-9_./-]{1,256}$`)
+	repoSSHRE    = regexp.MustCompile(`^git@[A-Za-z0-9.-]+:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?$`)
+	cgoLibRE     = regexp.MustCompile(`^[A-Za-z0-9.+:-]{1,128}$`)
+	domainNameRE = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
+	hookNameRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
 
 type Application struct {
-	ID             string    `json:"id"`
-	OrganizationID string    `json:"organization_id"`
-	ProjectID      string    `json:"project_id"`
-	ServerID       string    `json:"server_id"`
-	Slug           string    `json:"slug"`
-	Name           string    `json:"name"`
-	RepositoryURL  string    `json:"repository_url"`
-	Branch         string    `json:"branch"`
-	BuildMode      string    `json:"build_mode"`
-	DockerfilePath string    `json:"dockerfile_path"`
-	BuildContext   string    `json:"build_context"`
-	Package        string    `json:"package"`
-	CGOEnabled     bool      `json:"cgo_enabled"`
-	CGORuntimeLibs []string  `json:"cgo_runtime_libraries"`
-	ImageRef       string    `json:"image_ref"`
-	Registry       string    `json:"registry"`
-	ContainerPort  int       `json:"container_port"`
-	HealthCheck    string    `json:"health_check_path"`
-	RestartPolicy  string    `json:"restart_policy"`
-	CPULimit       string    `json:"cpu_limit"`
-	MemoryLimit    string    `json:"memory_limit"`
-	StoragePaths   []string  `json:"storage_paths"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID                string                    `json:"id"`
+	OrganizationID    string                    `json:"organization_id"`
+	ProjectID         string                    `json:"project_id"`
+	ServerID          string                    `json:"server_id"`
+	Slug              string                    `json:"slug"`
+	Name              string                    `json:"name"`
+	RepositoryURL     string                    `json:"repository_url"`
+	Branch            string                    `json:"branch"`
+	BuildMode         string                    `json:"build_mode"`
+	DockerfilePath    string                    `json:"dockerfile_path"`
+	BuildContext      string                    `json:"build_context"`
+	Package           string                    `json:"package"`
+	CGOEnabled        bool                      `json:"cgo_enabled"`
+	CGORuntimeLibs    []string                  `json:"cgo_runtime_libraries"`
+	ImageRef          string                    `json:"image_ref"`
+	Registry          string                    `json:"registry"`
+	ContainerPort     int                       `json:"container_port"`
+	HealthCheck       string                    `json:"health_check_path"`
+	RestartPolicy     string                    `json:"restart_policy"`
+	CPULimit          string                    `json:"cpu_limit"`
+	MemoryLimit       string                    `json:"memory_limit"`
+	StoragePaths      []string                  `json:"storage_paths"`
+	Domains           []string                  `json:"domains,omitempty"`
+	PreDeployBackup   bool                      `json:"pre_deploy_backup,omitempty"`
+	BackupSQLitePath  string                    `json:"backup_sqlite_path,omitempty"`
+	BackupDestination string                    `json:"backup_destination,omitempty"`
+	MigrationHooks    []contracts.MigrationHook `json:"migration_hooks,omitempty"`
+	CreatedAt         time.Time                 `json:"created_at"`
+	UpdatedAt         time.Time                 `json:"updated_at"`
 }
 
 type VariableView struct {
@@ -187,6 +195,14 @@ func (s *Service) Create(ctx context.Context, app Application) (Application, err
 			return Application{}, ErrInvalidConfig
 		}
 	}
+	normalizedDomains, err := normalizeAndValidateDomains(app.Domains)
+	if err != nil {
+		return Application{}, err
+	}
+	app.Domains = normalizedDomains
+	if err := validateBackupAndHooks(app); err != nil {
+		return Application{}, err
+	}
 	now := s.now().UTC()
 	app.ID = newUUID()
 	app.CreatedAt = now
@@ -212,9 +228,32 @@ func (s *Service) Update(ctx context.Context, app Application) (Application, err
 	}
 	app.CreatedAt = current.CreatedAt
 	app.UpdatedAt = s.now().UTC()
+	normalizedDomains, err := normalizeAndValidateDomains(app.Domains)
+	if err != nil {
+		return Application{}, err
+	}
+	app.Domains = normalizedDomains
 	if err := validateUpdate(app); err != nil {
 		return Application{}, err
 	}
+	if err := s.store.Update(ctx, app); err != nil {
+		return Application{}, err
+	}
+	return app, nil
+}
+
+// UpdateDomains replaces the validated list of hostnames attached to an application.
+func (s *Service) UpdateDomains(ctx context.Context, orgID, appID string, domains []string) (Application, error) {
+	app, err := s.store.Get(ctx, orgID, appID)
+	if err != nil {
+		return Application{}, err
+	}
+	normalized, err := normalizeAndValidateDomains(domains)
+	if err != nil {
+		return Application{}, err
+	}
+	app.Domains = normalized
+	app.UpdatedAt = s.now().UTC()
 	if err := s.store.Update(ctx, app); err != nil {
 		return Application{}, err
 	}
@@ -305,6 +344,50 @@ func (s *Service) ResolveEnvironment(ctx context.Context, orgID, appID, name str
 	return resolved, nil
 }
 
+// SplitEnvironment returns non-secret variables and encrypted secret key names separately
+// so operation payloads never store plaintext secrets.
+func (s *Service) SplitEnvironment(ctx context.Context, orgID, appID, name string) (map[string]string, []string, error) {
+	env, err := s.GetEnvironment(ctx, orgID, appID, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	vars := make(map[string]string)
+	var secretRefs []string
+	for _, variable := range env.Variables {
+		if !variable.Secret {
+			vars[variable.Name] = variable.Value
+			continue
+		}
+		if _, ok := env.secrets[variable.Name]; !ok {
+			return nil, nil, errors.New("secret envelope missing from environment")
+		}
+		secretRefs = append(secretRefs, variable.Name)
+	}
+	sort.Strings(secretRefs)
+	return vars, secretRefs, nil
+}
+
+// ResolveSecretValues decrypts only the requested secret keys from an environment.
+func (s *Service) ResolveSecretValues(ctx context.Context, orgID, appID, name string, refs []string) (map[string]string, error) {
+	env, err := s.GetEnvironment(ctx, orgID, appID, name)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(refs))
+	for _, key := range refs {
+		envelope, ok := env.secrets[key]
+		if !ok {
+			return nil, fmt.Errorf("secret %q not found in %s environment", key, name)
+		}
+		plain, err := s.keyRing.Decrypt(envelope)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt environment secret %q: %w", key, err)
+		}
+		out[key] = string(plain)
+	}
+	return out, nil
+}
+
 func validateUpdate(app Application) error {
 	if app.ServerID == "" || app.Name == "" || len(app.Name) > 128 || !validRepositoryURL(app.RepositoryURL) ||
 		!validBranch(app.Branch) || !validRelativePath(app.DockerfilePath) || !validRelativePath(app.BuildContext) ||
@@ -331,6 +414,57 @@ func validateUpdate(app Application) error {
 	for _, lib := range app.CGORuntimeLibs {
 		if !cgoLibRE.MatchString(lib) {
 			return ErrInvalidConfig
+		}
+	}
+	return validateBackupAndHooks(app)
+}
+
+func normalizeAndValidateDomains(domains []string) ([]string, error) {
+	if len(domains) > 16 {
+		return nil, fmt.Errorf("%w: at most 16 domains allowed per application", ErrInvalidConfig)
+	}
+	seen := make(map[string]bool, len(domains))
+	out := make([]string, 0, len(domains))
+	for _, raw := range domains {
+		d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+		if d == "" || len(d) > 253 || !domainNameRE.MatchString(d) {
+			return nil, fmt.Errorf("%w: invalid domain %q", ErrInvalidConfig, raw)
+		}
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func validateBackupAndHooks(app Application) error {
+	if app.PreDeployBackup {
+		if !validStoragePath(app.BackupSQLitePath) {
+			return fmt.Errorf("%w: invalid backup_sqlite_path", ErrInvalidConfig)
+		}
+		if app.BackupDestination != "" && !validStoragePath(app.BackupDestination) {
+			return fmt.Errorf("%w: invalid backup_destination", ErrInvalidConfig)
+		}
+	}
+	if len(app.MigrationHooks) > 16 {
+		return fmt.Errorf("%w: too many migration hooks", ErrInvalidConfig)
+	}
+	for _, h := range app.MigrationHooks {
+		if !hookNameRE.MatchString(h.Name) {
+			return fmt.Errorf("%w: invalid migration hook name %q", ErrInvalidConfig, h.Name)
+		}
+		cmd := strings.TrimSpace(h.Command)
+		if cmd == "" || len(cmd) > 256 || strings.Contains(cmd, "..") || strings.ContainsAny(cmd, " \t\r\n;|&$`<>\\") {
+			return fmt.Errorf("%w: invalid migration hook command %q", ErrInvalidConfig, h.Command)
+		}
+		base := path.Base(cmd)
+		switch strings.ToLower(base) {
+		case "", "sh", "bash", "dash", "zsh", "ash", "ksh":
+			return fmt.Errorf("%w: shell migration hook command %q is prohibited", ErrInvalidConfig, h.Command)
+		}
+		if h.TimeoutSeconds < 0 || h.TimeoutSeconds > 900 {
+			return fmt.Errorf("%w: invalid migration hook timeout", ErrInvalidConfig)
 		}
 	}
 	return nil

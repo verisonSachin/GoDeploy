@@ -1,0 +1,42 @@
+{{define "content"}}
+<div class="panel">
+  <h3>Release &amp; Deployment History</h3>
+  <p class="desc">Every release is pinned to an immutable digest and verified via health check before marking Successful. Rollbacks restore the selected prior image without deleting persistent SQLite volumes.</p>
+  <div id="deploy-action-feedback" class="feedback" role="status" aria-live="polite"></div>
+  {{if .Deployments}}
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Application</th>
+        <th>Server</th>
+        <th>Image Reference</th>
+        <th>State</th>
+        <th>Created</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Deployments}}
+      <tr>
+        <td><strong>{{.AppName}}</strong><br><span class="desc">{{.ID}}</span></td>
+        <td>{{.ServerName}}</td>
+        <td><code>{{.ImageRef}}</code>{{if .PreviousImage}}<br><span class="desc">Prev: <code>{{.PreviousImage}}</code></span>{{end}}</td>
+        <td><span class="badge">{{.State}}</span>{{if .ErrorMessage}}<br><span class="desc" style="color:#fca5a5;">{{.ErrorMessage}}</span>{{end}}</td>
+        <td class="desc">{{.CreatedAt}}</td>
+        <td>
+          {{if .CanRollback}}
+          <button type="button" class="btn secondary js-rollback-dep"
+            data-endpoint="/api/v1/orgs/{{.OrganizationID}}/applications/{{.ApplicationID}}/deployments/{{.ID}}/rollback">Rollback to Image</button>
+          {{else}}
+          <span class="desc">—</span>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc" style="margin-top:0.5rem;">No deployments recorded for the active workspace.</p>
+  {{end}}
+</div>
+{{end}}

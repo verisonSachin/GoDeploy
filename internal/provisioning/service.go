@@ -42,6 +42,7 @@ type ServiceConfig struct {
 	AuditRecorder *audit.Recorder
 	AuditStore    audit.Store
 	DNSResolver   DNSResolver
+	PortProbe     PortProbe
 	Now           func() time.Time
 }
 
@@ -53,6 +54,7 @@ type Service struct {
 	ops     *operations.Engine
 	audit   *audit.Recorder
 	dns     DNSResolver
+	probe   PortProbe
 	now     func() time.Time
 }
 
@@ -76,6 +78,10 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if resolver == nil {
 		resolver = NetDNSResolver{}
 	}
+	probe := cfg.PortProbe
+	if probe == nil {
+		probe = NetPortProbe{}
+	}
 	nowFn := cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -87,6 +93,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		ops:     cfg.Operations,
 		audit:   recorder,
 		dns:     resolver,
+		probe:   probe,
 		now:     nowFn,
 	}, nil
 }
@@ -973,6 +980,46 @@ func (s *Service) PreflightDomainDNS(ctx context.Context, orgID, serverID, domai
 		expectedAddresses = append(expectedAddresses, addresses...)
 	}
 	return CheckDomainDNS(ctx, s.dns, domain, expectedAddresses)
+}
+
+// CheckDomainReachability probes inbound ports 80 and 443 on the managed server host.
+func (s *Service) CheckDomainReachability(ctx context.Context, orgID, serverID, domain string, ports []int) (DomainReachabilityResult, error) {
+	if domain != "" {
+		if err := ValidateDomain(domain); err != nil {
+			return DomainReachabilityResult{}, err
+		}
+	}
+	srv, err := s.servers.GetServer(ctx, orgID, serverID)
+	if err != nil {
+		return DomainReachabilityResult{}, err
+	}
+	res := CheckPortReachability(ctx, s.probe, srv.Host, domain, ports)
+	res.ServerID = srv.ID
+	return res, nil
+}
+
+// RecordRenewalCheckResult persists the timestamp and status of a certificate renewal dry-run check.
+func (s *Service) RecordRenewalCheckResult(ctx context.Context, orgID, serverID, domain string, succeeded bool, errMsg string) error {
+	now := s.now().UTC()
+	certs, err := s.store.ListCertificates(ctx, orgID, serverID)
+	if err != nil {
+		return err
+	}
+	for _, cert := range certs {
+		if domain != "" && !strings.EqualFold(cert.Domain, domain) {
+			continue
+		}
+		cert.LastRenewalCheckAt = &now
+		if succeeded {
+			cert.LastError = ""
+		} else if errMsg != "" {
+			cert.LastError = errMsg
+		}
+		if _, err := s.store.UpsertCertificate(ctx, cert); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // TestCertificateRenewalAndEnqueue validates the domain and enqueues certificate.renew_test.

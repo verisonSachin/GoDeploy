@@ -75,12 +75,24 @@ func (p *Provisioner) CertificateRenewTest(ctx context.Context, env contracts.Op
 		return failedResult(env, "invalid_payload", "invalid certificate.renew_test payload", 1, err)
 	}
 
+	hooks.progress("checking_timer", "verifying systemd certbot renewal timer", 25)
+	timerOut, _, timerCode, timerErr := p.runChecked(ctx, hooks, "systemctl", "is-active", "certbot.timer")
+	timerStatus := strings.TrimSpace(timerOut)
+	if timerErr != nil || timerCode != 0 {
+		if timerStatus == "" {
+			timerStatus = "inactive"
+		}
+		hooks.log("system", fmt.Sprintf("certbot.timer status: %s", timerStatus))
+	} else {
+		hooks.log("system", fmt.Sprintf("certbot.timer active (%s)", timerStatus))
+	}
+
 	args := []string{"renew", "--dry-run"}
 	if payload.Domain != "" {
 		args = append(args, "--cert-name", payload.Domain)
 	}
 
-	hooks.progress("testing_renewal", "running certbot renew --dry-run", 50)
+	hooks.progress("testing_renewal", "running certbot renew --dry-run", 60)
 	stdout, stderr, code, err := p.runChecked(ctx, hooks, "certbot", args...)
 	if err != nil || code != 0 {
 		if err == nil {
@@ -98,7 +110,7 @@ func (p *Provisioner) CertificateRenewTest(ctx context.Context, env contracts.Op
 	if payload.Domain != "" {
 		target = payload.Domain
 	}
-	return succeededResult(env, fmt.Sprintf("certbot renewal dry-run succeeded for %s", target)), nil
+	return succeededResult(env, fmt.Sprintf("certbot renewal dry-run succeeded for %s (timer=%s)", target, timerStatus)), nil
 }
 
 func classifyCertbotError(output string) (string, string) {

@@ -146,6 +146,8 @@ func (s *APIServer) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/orgs/{orgID}/applications", s.handleListApplications)
 	mux.HandleFunc("GET /api/v1/orgs/{orgID}/applications/{applicationID}", s.handleGetApplication)
 	mux.HandleFunc("PUT /api/v1/orgs/{orgID}/applications/{applicationID}", s.handleUpdateApplication)
+	mux.HandleFunc("PUT /api/v1/orgs/{orgID}/applications/{applicationID}/domains", s.handleUpdateApplicationDomains)
+	mux.HandleFunc("POST /api/v1/orgs/{orgID}/applications/{applicationID}/domains/configure", s.handleConfigureApplicationDomains)
 	mux.HandleFunc("GET /api/v1/orgs/{orgID}/applications/{applicationID}/environments/{environment}", s.handleGetApplicationEnvironment)
 	mux.HandleFunc("PUT /api/v1/orgs/{orgID}/applications/{applicationID}/environments/{environment}", s.handleSaveApplicationEnvironment)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/applications/{applicationID}/deployments", s.handleCreateDeployment)
@@ -184,6 +186,7 @@ func (s *APIServer) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/servers/{serverID}/nginx/install", s.handleInstallNginx)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/servers/{serverID}/nginx/sites", s.handleConfigureNginxSite)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/servers/{serverID}/domains/preflight", s.handleDomainDNSPreflight)
+	mux.HandleFunc("POST /api/v1/orgs/{orgID}/servers/{serverID}/domains/reachability", s.handleDomainPortReachability)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/servers/{serverID}/certificates/issue", s.handleIssueCertificate)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/servers/{serverID}/certificates/renew-test", s.handleTestCertificateRenewal)
 

@@ -146,35 +146,53 @@ type RegistryPublishPayload struct {
 	TimeoutSeconds int    `json:"timeout_seconds"`
 }
 
+// MigrationHook defines an ordered, non-shell migration command executed inside the release container before traffic switch.
+type MigrationHook struct {
+	Name           string   `json:"name"`
+	Command        string   `json:"command"`
+	Args           []string `json:"args,omitempty"`
+	Order          int      `json:"order,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+}
+
 // ApplicationDeployPayload configures a typed container deployment on a managed server.
 type ApplicationDeployPayload struct {
-	ApplicationID   string            `json:"application_id"`
-	DeploymentID    string            `json:"deployment_id,omitempty"`
-	ImageRef        string            `json:"image_ref"`
-	ContainerPort   int               `json:"container_port"`
-	BindLoopback    bool              `json:"bind_loopback"`
-	HealthCheckPath string            `json:"health_check_path"`
-	RestartPolicy   string            `json:"restart_policy,omitempty"`
-	CPULimit        string            `json:"cpu_limit,omitempty"`
-	MemoryLimit     string            `json:"memory_limit,omitempty"`
-	StoragePaths    []string          `json:"storage_paths,omitempty"`
-	Env             map[string]string `json:"env"`
-	SecretRefs      []string          `json:"secret_refs"`
+	ApplicationID     string              `json:"application_id"`
+	DeploymentID      string              `json:"deployment_id,omitempty"`
+	Environment       string              `json:"environment,omitempty"`
+	ImageRef          string              `json:"image_ref"`
+	ContainerPort     int                 `json:"container_port"`
+	BindLoopback      bool                `json:"bind_loopback"`
+	HealthCheckPath   string              `json:"health_check_path"`
+	RestartPolicy     string              `json:"restart_policy,omitempty"`
+	CPULimit          string              `json:"cpu_limit,omitempty"`
+	MemoryLimit       string              `json:"memory_limit,omitempty"`
+	StoragePaths      []string            `json:"storage_paths,omitempty"`
+	Env               map[string]string   `json:"env"`
+	SecretRefs        []string            `json:"secret_refs"`
+	SealedSecrets     *SealedSecretBundle `json:"sealed_secrets,omitempty"`
+	PreDeployBackup   bool                `json:"pre_deploy_backup,omitempty"`
+	BackupSQLitePath  string              `json:"backup_sqlite_path,omitempty"`
+	BackupDestination string              `json:"backup_destination,omitempty"`
+	MigrationHooks    []MigrationHook     `json:"migration_hooks,omitempty"`
 }
 
 // ApplicationRollbackPayload configures rolling back an application to a prior image release.
 type ApplicationRollbackPayload struct {
-	ApplicationID   string            `json:"application_id"`
-	DeploymentID    string            `json:"deployment_id"`
-	TargetImageRef  string            `json:"target_image_ref"`
-	ContainerPort   int               `json:"container_port"`
-	BindLoopback    bool              `json:"bind_loopback"`
-	HealthCheckPath string            `json:"health_check_path,omitempty"`
-	RestartPolicy   string            `json:"restart_policy,omitempty"`
-	CPULimit        string            `json:"cpu_limit,omitempty"`
-	MemoryLimit     string            `json:"memory_limit,omitempty"`
-	StoragePaths    []string          `json:"storage_paths,omitempty"`
-	Env             map[string]string `json:"env,omitempty"`
+	ApplicationID   string              `json:"application_id"`
+	DeploymentID    string              `json:"deployment_id"`
+	Environment     string              `json:"environment,omitempty"`
+	TargetImageRef  string              `json:"target_image_ref"`
+	ContainerPort   int                 `json:"container_port"`
+	BindLoopback    bool                `json:"bind_loopback"`
+	HealthCheckPath string              `json:"health_check_path,omitempty"`
+	RestartPolicy   string              `json:"restart_policy,omitempty"`
+	CPULimit        string              `json:"cpu_limit,omitempty"`
+	MemoryLimit     string              `json:"memory_limit,omitempty"`
+	StoragePaths    []string            `json:"storage_paths,omitempty"`
+	Env             map[string]string   `json:"env,omitempty"`
+	SecretRefs      []string            `json:"secret_refs,omitempty"`
+	SealedSecrets   *SealedSecretBundle `json:"sealed_secrets,omitempty"`
 }
 
 // BackupCreatePayload configures an online SQLite backup operation.
@@ -709,6 +727,22 @@ func (p ApplicationDeployPayload) validate() error {
 			return err
 		}
 	}
+	if p.Environment != "" && p.Environment != "staging" && p.Environment != "production" {
+		return errors.New("environment must be staging or production")
+	}
+	if p.PreDeployBackup {
+		if err := validateSafeAbsPath(p.BackupSQLitePath, "backup_sqlite_path"); err != nil {
+			return err
+		}
+		if p.BackupDestination != "" {
+			if err := validateSafeAbsPath(p.BackupDestination, "backup_destination"); err != nil {
+				return err
+			}
+		}
+	}
+	if err := validateMigrationHooks(p.MigrationHooks); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -739,6 +773,49 @@ func (p ApplicationRollbackPayload) validate() error {
 	for key, value := range p.Env {
 		if !envKeyRegexp.MatchString(key) || len(value) > 8192 || containsControlChars(value) || containsPrivateKeyMaterial(value) {
 			return fmt.Errorf("invalid environment variable %q", key)
+		}
+	}
+	for _, ref := range p.SecretRefs {
+		if err := validateIdentifier(ref, "secret_ref"); err != nil {
+			return err
+		}
+	}
+	if p.Environment != "" && p.Environment != "staging" && p.Environment != "production" {
+		return errors.New("environment must be staging or production")
+	}
+	return nil
+}
+
+func validateMigrationHooks(hooks []MigrationHook) error {
+	if len(hooks) > 16 {
+		return errors.New("migration_hooks must not exceed 16 entries")
+	}
+	for i, hook := range hooks {
+		if err := validateIdentifier(hook.Name, fmt.Sprintf("migration_hooks[%d].name", i)); err != nil {
+			return err
+		}
+		cmd := strings.TrimSpace(hook.Command)
+		if cmd == "" || len(cmd) > 256 || hasWhitespaceOrControl(cmd) || containsShellMeta(cmd) || strings.Contains(cmd, "..") {
+			return fmt.Errorf("migration_hooks[%d].command is invalid", i)
+		}
+		base := cmd
+		if idx := strings.LastIndex(cmd, "/"); idx >= 0 {
+			base = cmd[idx+1:]
+		}
+		switch strings.ToLower(base) {
+		case "", "sh", "bash", "dash", "zsh", "ash", "ksh":
+			return fmt.Errorf("migration_hooks[%d].command must not invoke a shell", i)
+		}
+		if len(hook.Args) > 32 {
+			return fmt.Errorf("migration_hooks[%d].args must not exceed 32 entries", i)
+		}
+		for _, arg := range hook.Args {
+			if len(arg) > 512 || containsControlChars(arg) {
+				return fmt.Errorf("migration_hooks[%d].args contains invalid argument", i)
+			}
+		}
+		if hook.TimeoutSeconds < 0 || hook.TimeoutSeconds > 900 {
+			return fmt.Errorf("migration_hooks[%d].timeout_seconds must be between 0 and 900", i)
 		}
 	}
 	return nil

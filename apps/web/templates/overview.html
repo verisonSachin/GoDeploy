@@ -1,27 +1,120 @@
 {{define "content"}}
+{{if not .Data.Authenticated}}
+<div class="panel" style="border-color:#0369a1; background:#082f49;">
+  <h3 style="color:#7dd3fc;">Sign in to manage your workspace</h3>
+  <p class="desc" style="color:#bae6fd; margin-bottom:0.75rem;">Authenticate to inspect live servers, deploy Go applications, manage domains/TLS, and observe orchestrator operations.</p>
+  <a href="/login" class="btn">Sign in to GoDeploy</a>
+</div>
+{{end}}
+
 <div class="cards">
   <article class="card">
-    <h2>Platform Status</h2>
-    <p class="metric">Phase 1 Ready</p>
-    <p class="desc">Control plane, typed contracts, structured logging, migrations, and health checks initialized.</p>
+    <h2>Managed Servers</h2>
+    <p class="metric">{{.Data.ReadyServers}} / {{.Data.ServerCount}} Ready</p>
+    <p class="desc">Ubuntu 24.04 VPS inventory with mTLS agent enrollment, SSH policy, UFW, Docker, Nginx &amp; Certbot.</p>
   </article>
   <article class="card">
-    <h2>Target Baseline</h2>
-    <p class="metric">Ubuntu 24.04</p>
-    <p class="desc">Docker Compose, UFW, Nginx, Certbot, GitHub/GHCR, and SQLite-aware persistence.</p>
+    <h2>Applications</h2>
+    <p class="metric">{{.Data.ApplicationCount}} Active</p>
+    <p class="desc">Across {{.Data.ProjectCount}} project(s) with AES-256-GCM sealed secret delivery and loopback-bound Compose.</p>
   </article>
   <article class="card">
-    <h2>Execution Security</h2>
-    <p class="metric">Typed Ops Only</p>
-    <p class="desc">No arbitrary browser shell execution. Privileged actions route through the durable operation engine.</p>
+    <h2>Deployments</h2>
+    <p class="metric">{{.Data.SuccessDeploys}} / {{.Data.DeploymentCount}} Healthy</p>
+    <p class="desc">Digest-pinned releases with pre-deploy SQLite backups, ordered migrations, and one-click rollback.</p>
+  </article>
+  <article class="card">
+    <h2>Orchestrator</h2>
+    <p class="metric" style="color:var(--ok); text-transform:capitalize;">{{if .Data.Orchestrator.Status}}{{.Data.Orchestrator.Status}}{{else}}Online{{end}}</p>
+    <p class="desc">Cycles: {{.Data.Orchestrator.Cycles}} · Queued: {{.Data.Orchestrator.QueuedCount}} · Running: {{.Data.Orchestrator.RunningCount}} · Scheduler: {{if .Data.Orchestrator.ExternalReachable}}Live ({{.Data.Orchestrator.ExternalStatusText}}){{else}}Embedded{{end}}</p>
   </article>
 </div>
+
+<div class="panel" id="orchestrator-live" data-poll-url="/partials/orchestrator">
+  <h3>Live Orchestrator Observation</h3>
+  <div id="orchestrator-partial-body">
+    <p class="desc">
+      <strong>Control-Plane Orchestrator:</strong> {{if .Data.Orchestrator.WorkerID}}{{.Data.Orchestrator.WorkerID}}{{else}}ready{{end}} ({{.Data.Orchestrator.Cycles}} cycles) ·
+      <strong>Standalone Scheduler:</strong> {{if .Data.Orchestrator.ExternalReachable}}Connected at <code>{{.Data.Orchestrator.ExternalURL}}</code> ({{.Data.Orchestrator.ExternalWorkerID}}, {{.Data.Orchestrator.ExternalCycles}} cycles){{else}}Standby / probing <code>{{.Data.Orchestrator.ExternalURL}}</code>{{end}}
+    </p>
+    <p class="desc" style="margin-top:0.4rem;">
+      Queue: <strong>{{.Data.Orchestrator.QueuedCount}}</strong> queued · <strong>{{.Data.Orchestrator.RunningCount}}</strong> running · <strong>{{.Data.Orchestrator.SucceededCount}}</strong> succeeded · <strong>{{.Data.Orchestrator.FailedCount}}</strong> failed
+    </p>
+  </div>
+</div>
+
+{{if .Data.Authenticated}}
+<div class="panel">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+    <h3 style="margin:0;">Recent Deployments</h3>
+    <a href="/deployments" class="link">View all →</a>
+  </div>
+  {{if .Data.RecentDeployments}}
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Application</th>
+        <th>Image</th>
+        <th>State</th>
+        <th>Created</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Data.RecentDeployments}}
+      <tr>
+        <td><strong>{{.AppName}}</strong></td>
+        <td><code>{{.ImageRef}}</code></td>
+        <td><span class="badge">{{.State}}</span></td>
+        <td class="desc">{{.CreatedAt}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc">No deployments recorded yet.</p>
+  {{end}}
+</div>
+
+<div class="panel">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+    <h3 style="margin:0;">Recent Operations</h3>
+    <a href="/operations" class="link">Inspect queue →</a>
+  </div>
+  {{if .Data.RecentOperations}}
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Operation</th>
+        <th>Server</th>
+        <th>State</th>
+        <th>Attempt</th>
+        <th>Created</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Data.RecentOperations}}
+      <tr>
+        <td><code>{{.Type}}</code></td>
+        <td>{{.ServerName}}</td>
+        <td><span class="badge">{{.State}}</span></td>
+        <td>{{.Attempt}}/{{.MaxAttempts}}</td>
+        <td class="desc">{{.CreatedAt}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc">No operations queued yet.</p>
+  {{end}}
+</div>
+{{end}}
 
 <div class="panel">
   <h3>Health &amp; Readiness Endpoints</h3>
   <ul>
     <li><code>GET /healthz</code> — Process liveness probe</li>
     <li><code>GET /readyz</code> — Dependency readiness probe</li>
+    <li><code>GET /api/v1/orchestrator/status</code> — Live orchestrator &amp; queue telemetry</li>
     <li><code>GET /partials/status</code> — HTMX partial status fragment</li>
   </ul>
 </div>

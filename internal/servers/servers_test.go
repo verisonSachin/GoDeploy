@@ -590,7 +590,7 @@ func TestService_BootstrapApprovalSecretsAndEnrollmentLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse issued agent cert: %v", err)
 	}
-	verifiedSrvID, certSerial, err := ca.VerifyClientCert(clientCert, nowFn())
+	verifiedSrvID, certSerial, err := ca.VerifyClientCert(clientCert, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("VerifyClientCert: %v", err)
 	}

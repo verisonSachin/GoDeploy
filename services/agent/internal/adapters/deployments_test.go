@@ -2,6 +2,11 @@ package adapters
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"strings"
 	"testing"
@@ -118,5 +123,90 @@ func TestApplicationRollbackUsesSelectedImage(t *testing.T) {
 	configPath := "/var/lib/godeploy/apps/" + contracts.ComposeProjectName("app-123") + "/compose.yaml"
 	if !strings.Contains(string(fs.Files[configPath]), "ghcr.io/acme/app@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789") {
 		t.Fatalf("rollback did not apply the selected prior image: %s", fs.Files[configPath])
+	}
+}
+
+func TestApplicationDeployUnsealsSecretsRunsBackupAndOrderedMigrationHooks(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privDER, _ := x509.MarshalECPrivateKey(priv)
+	pubDER, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	privPEM := string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privDER}))
+	pubPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
+
+	bundle, err := contracts.SealSecretsForAgent(pubPEM, map[string]string{
+		"DATABASE_PASSWORD": "ultra-secret-password",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewFakeCommandRunner()
+	runner.Default = func(_ context.Context, _ string, args []string) CommandResult {
+		if len(args) >= 2 && args[0] == "image" && args[1] == "inspect" {
+			return CommandResult{Stdout: "ghcr.io/acme/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+		}
+		if len(args) >= 2 && args[0] == "inspect" {
+			return CommandResult{Stdout: "true"}
+		}
+		if len(args) >= 7 && args[5] == "run" {
+			return CommandResult{Stdout: "DATABASE_PASSWORD=ultra-secret-password migrated"}
+		}
+		return CommandResult{}
+	}
+	fs := NewMemFileSystem()
+	provisioner := NewProvisioner(runner, fs)
+	provisioner.SetAgentPrivateKeyPEM(privPEM)
+	var logged strings.Builder
+	hooks := Hooks{OnLog: func(_, line string) { logged.WriteString(line + "\n") }}
+
+	env := makeEnvelope(contracts.OpApplicationDeploy, contracts.ApplicationDeployPayload{
+		ApplicationID:     "app-sec",
+		DeploymentID:      "dep-sec",
+		Environment:       "production",
+		ImageRef:          "ghcr.io/acme/app:v1",
+		ContainerPort:     8080,
+		BindLoopback:      true,
+		PreDeployBackup:   true,
+		BackupSQLitePath:  "/var/lib/godeploy/data/app.db",
+		BackupDestination: "/var/lib/godeploy/backups/pre.db",
+		Env:               map[string]string{"LOG_LEVEL": "info"},
+		SecretRefs:        []string{"DATABASE_PASSWORD"},
+		SealedSecrets:     bundle,
+		MigrationHooks: []contracts.MigrationHook{
+			{Name: "second", Command: "/app/seed", Order: 2},
+			{Name: "first", Command: "/app/migrate", Args: []string{"up"}, Order: 1},
+		},
+	})
+
+	result, err := provisioner.ApplicationDeploy(context.Background(), env, hooks)
+	if err != nil || result.State != contracts.JobStateSucceeded {
+		t.Fatalf("ApplicationDeploy() = (%+v, %v), want success", result, err)
+	}
+
+	if strings.Contains(logged.String(), "ultra-secret-password") {
+		t.Fatalf("logs exposed unsealed secret: %s", logged.String())
+	}
+
+	configPath := "/var/lib/godeploy/apps/" + contracts.ComposeProjectName("app-sec") + "/compose.yaml"
+	if !strings.Contains(string(fs.Files[configPath]), "ultra-secret-password") {
+		t.Fatal("expected unsealed secret to be rendered into 0600 compose configuration")
+	}
+
+	var cmds []string
+	for _, call := range runner.Calls {
+		cmds = append(cmds, call.Name+" "+strings.Join(call.Args, " "))
+	}
+	joined := strings.Join(cmds, "\n")
+	if !strings.Contains(joined, "sqlite3 /var/lib/godeploy/data/app.db .backup /var/lib/godeploy/backups/pre.db") {
+		t.Fatalf("expected pre-deploy sqlite3 backup call, got:\n%s", joined)
+	}
+	firstIdx := strings.Index(joined, "run --rm -T --no-deps app /app/migrate up")
+	secondIdx := strings.Index(joined, "run --rm -T --no-deps app /app/seed")
+	upIdx := strings.Index(joined, "up -d --force-recreate app")
+	if firstIdx < 0 || secondIdx < 0 || upIdx < 0 || !(firstIdx < secondIdx && secondIdx < upIdx) {
+		t.Fatalf("expected ordered migration hooks before container up, got:\n%s", joined)
 	}
 }

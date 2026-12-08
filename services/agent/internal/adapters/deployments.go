@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,8 +21,29 @@ func (p *Provisioner) ApplicationDeploy(ctx context.Context, env contracts.Opera
 		return failedResult(env, "invalid_payload", "invalid application deployment payload", 1, err)
 	}
 	if len(payload.SecretRefs) != 0 {
-		err := fmt.Errorf("secret references cannot be resolved by this agent")
-		return failedResult(env, "secret_refs_unsupported", "application deployment secret references are unsupported", 1, err)
+		if payload.SealedSecrets == nil || strings.TrimSpace(p.agentPrivKeyPEM) == "" {
+			err := fmt.Errorf("secret references cannot be resolved by this agent")
+			return failedResult(env, "secret_refs_unsupported", "application deployment secret references are unsupported", 1, err)
+		}
+		unsealed, err := contracts.UnsealSecretsForAgent(p.agentPrivKeyPEM, payload.SealedSecrets)
+		if err != nil {
+			return failedResult(env, "secret_unseal_failed", "could not decrypt sealed deployment secrets", 1, err)
+		}
+		if payload.Env == nil {
+			payload.Env = make(map[string]string, len(payload.SecretRefs))
+		}
+		for _, ref := range payload.SecretRefs {
+			val, ok := unsealed[ref]
+			if !ok {
+				return failedResult(env, "secret_missing", "sealed secret bundle is missing a required secret reference", 1, fmt.Errorf("missing secret %q", ref))
+			}
+			payload.Env[ref] = val
+		}
+	}
+	if payload.PreDeployBackup && payload.BackupSQLitePath != "" {
+		if err := p.runPreDeployBackup(ctx, hooks, payload); err != nil {
+			return failedResult(env, "pre_deploy_backup_failed", "pre-deployment SQLite backup failed", 1, err)
+		}
 	}
 	compose, err := contracts.GenerateComposeConfig(payload)
 	if err != nil {
@@ -63,6 +85,11 @@ func (p *Provisioner) ApplicationDeploy(ctx context.Context, env contracts.Opera
 	_, _, code, err = p.runDeploymentCommand(ctx, hooks, payload.Env, append(append([]string(nil), baseArgs...), "config", "--quiet")...)
 	if err != nil || code != 0 {
 		return commandFailure(env, "compose_invalid", "digest-pinned Docker Compose validation failed", code, err)
+	}
+	if len(payload.MigrationHooks) > 0 {
+		if res, failed := p.runMigrationHooks(ctx, env, hooks, baseArgs, payload); failed {
+			return res, fmt.Errorf("%s", res.ErrorMessage)
+		}
 	}
 	hooks.progress("starting", "recreating the application container", 55)
 	_, _, code, err = p.runDeploymentCommand(ctx, hooks, payload.Env, append(append([]string(nil), baseArgs...), "up", "-d", "--force-recreate", "app")...)
@@ -110,11 +137,12 @@ func (p *Provisioner) ApplicationRollback(ctx context.Context, env contracts.Ope
 	}
 	payload := contracts.ApplicationDeployPayload{
 		ApplicationID: rollback.ApplicationID, DeploymentID: rollback.DeploymentID,
-		ImageRef: rollback.TargetImageRef, ContainerPort: rollback.ContainerPort,
+		Environment: rollback.Environment,
+		ImageRef:    rollback.TargetImageRef, ContainerPort: rollback.ContainerPort,
 		BindLoopback: rollback.BindLoopback, HealthCheckPath: rollback.HealthCheckPath,
 		RestartPolicy: rollback.RestartPolicy, CPULimit: rollback.CPULimit,
 		MemoryLimit: rollback.MemoryLimit, StoragePaths: rollback.StoragePaths,
-		Env: rollback.Env,
+		Env: rollback.Env, SecretRefs: rollback.SecretRefs, SealedSecrets: rollback.SealedSecrets,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -229,4 +257,58 @@ func commandFailure(env contracts.OperationEnvelope, code, summary string, exitC
 		err = fmt.Errorf("command exited with code %d", exitCode)
 	}
 	return failedResult(env, code, summary, exitCode, err)
+}
+
+func (p *Provisioner) runPreDeployBackup(ctx context.Context, hooks Hooks, payload contracts.ApplicationDeployPayload) error {
+	hooks.progress("backup", "creating pre-deployment SQLite online backup", 5)
+	dest := strings.TrimSpace(payload.BackupDestination)
+	if dest == "" {
+		dest = fmt.Sprintf("/var/lib/godeploy/backups/%s/predeploy-%d.db",
+			contracts.ComposeProjectName(payload.ApplicationID), time.Now().UTC().Unix())
+	}
+	if err := p.fs.MkdirAll(path.Dir(dest), 0o700); err != nil {
+		return fmt.Errorf("create backup directory: %w", err)
+	}
+	hooks.log("system", fmt.Sprintf("creating pre-deployment SQLite backup of %s -> %s", payload.BackupSQLitePath, dest))
+	_, stderr, code, err := p.runner.Run(ctx, "sqlite3", payload.BackupSQLitePath, ".backup "+dest)
+	if err != nil || code != 0 {
+		if err == nil {
+			err = fmt.Errorf("sqlite3 exited with code %d: %s", code, strings.TrimSpace(stderr))
+		}
+		return err
+	}
+	return nil
+}
+
+func (p *Provisioner) runMigrationHooks(
+	ctx context.Context,
+	env contracts.OperationEnvelope,
+	hooks Hooks,
+	baseArgs []string,
+	payload contracts.ApplicationDeployPayload,
+) (contracts.OperationResult, bool) {
+	ordered := append([]contracts.MigrationHook(nil), payload.MigrationHooks...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return ordered[i].Order < ordered[j].Order
+	})
+	hooks.progress("migrating", fmt.Sprintf("running %d ordered migration hook(s)", len(ordered)), 50)
+	for _, hook := range ordered {
+		hookCtx := ctx
+		var cancel context.CancelFunc
+		if hook.TimeoutSeconds > 0 {
+			hookCtx, cancel = context.WithTimeout(ctx, time.Duration(hook.TimeoutSeconds)*time.Second)
+		}
+		args := append(append([]string(nil), baseArgs...), "run", "--rm", "-T", "--no-deps", "app", hook.Command)
+		args = append(args, hook.Args...)
+		hooks.log("system", fmt.Sprintf("running migration hook %q (order=%d)", hook.Name, hook.Order))
+		_, _, code, err := p.runDeploymentCommand(hookCtx, hooks, payload.Env, args...)
+		if cancel != nil {
+			cancel()
+		}
+		if err != nil || code != 0 {
+			res, _ := commandFailure(env, "migration_hook_failed", fmt.Sprintf("migration hook %q failed", hook.Name), code, err)
+			return res, true
+		}
+	}
+	return contracts.OperationResult{}, false
 }

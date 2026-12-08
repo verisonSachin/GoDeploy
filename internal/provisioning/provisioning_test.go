@@ -649,3 +649,47 @@ func TestServiceProvisioningFlow(t *testing.T) {
 		t.Fatalf("expected 9 enqueued operations, got %d", len(ops))
 	}
 }
+
+type mockPortProbe struct {
+	open map[int]bool
+}
+
+func (m mockPortProbe) CheckTCP(_ context.Context, _ string, port int) error {
+	if m.open[port] {
+		return nil
+	}
+	return errors.New("connection refused")
+}
+
+func TestCheckPortReachabilityAndRenewalCheckResult(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _, srv := setupProvisioningHarness(t, mockDNSResolver{
+		ips: map[string][]string{"app.example.com": {"203.0.113.10"}},
+	})
+	svc.probe = mockPortProbe{open: map[int]bool{80: true, 443: false}}
+
+	res, err := svc.CheckDomainReachability(ctx, srv.OrganizationID, srv.ID, "app.example.com", nil)
+	if err != nil {
+		t.Fatalf("CheckDomainReachability failed: %v", err)
+	}
+	if res.AllReachable || len(res.Ports) != 2 || !res.Ports[0].Reachable || res.Ports[1].Reachable {
+		t.Fatalf("unexpected reachability result: %+v", res)
+	}
+
+	actor := testActor(srv.OrganizationID, contracts.RoleOperator)
+	if _, err := svc.IssueCertificateAndEnqueue(ctx, srv.OrganizationID, srv.ID, contracts.CertificateIssuePayload{
+		Domain: "app.example.com", Email: "ops@example.com", Staging: true,
+	}, actor); err != nil {
+		t.Fatalf("IssueCertificateAndEnqueue failed: %v", err)
+	}
+	if err := svc.RecordRenewalCheckResult(ctx, srv.OrganizationID, srv.ID, "app.example.com", true, ""); err != nil {
+		t.Fatalf("RecordRenewalCheckResult failed: %v", err)
+	}
+	baseline, err := svc.GetBaseline(ctx, srv.OrganizationID, srv.ID, actor)
+	if err != nil {
+		t.Fatalf("GetBaseline failed: %v", err)
+	}
+	if len(baseline.Certificates) != 1 || baseline.Certificates[0].LastRenewalCheckAt == nil {
+		t.Fatalf("expected LastRenewalCheckAt to be recorded, got %+v", baseline.Certificates)
+	}
+}

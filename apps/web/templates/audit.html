@@ -1,0 +1,34 @@
+{{define "content"}}
+<div class="panel">
+  <h3>Append-Only Audit Trail</h3>
+  <p class="desc">All authentication, workspace, provisioning, deployment, and webhook actions are recorded with secret values redacted.</p>
+  {{if .Events}}
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Time (UTC)</th>
+        <th>Action</th>
+        <th>Role</th>
+        <th>Resource</th>
+        <th>Outcome</th>
+        <th>Details</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Events}}
+      <tr>
+        <td class="desc">{{.OccurredAt}}</td>
+        <td><code>{{.Action}}</code></td>
+        <td><span class="badge">{{.ActorRole}}</span></td>
+        <td>{{.ResourceType}} <span class="desc">{{.ResourceID}}</span></td>
+        <td>{{.Outcome}}{{if .ErrorCode}} ({{.ErrorCode}}){{end}}</td>
+        <td class="desc">{{.Summary}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="desc" style="margin-top:0.5rem;">No audit events recorded yet.</p>
+  {{end}}
+</div>
+{{end}}

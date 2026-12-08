@@ -417,6 +417,31 @@ func (s *APIServer) handleDomainDNSPreflight(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, result)
 }
 
+func (s *APIServer) handleDomainPortReachability(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("orgID")
+	serverID := r.PathValue("serverID")
+	if _, ok := s.authorizeOrg(w, r, orgID, auth.PermServerProvision,
+		auth.Scope{OrganizationID: orgID}, "domain.port_reachability", "domain", serverID); !ok {
+		return
+	}
+	var req struct {
+		Domain string `json:"domain"`
+		Ports  []int  `json:"ports"`
+	}
+	if r.Body != nil {
+		if err := decodeJSON(r, &req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	result, err := s.provSvc.CheckDomainReachability(r.Context(), orgID, serverID, req.Domain, req.Ports)
+	if err != nil {
+		s.writeProvisioningError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *APIServer) handleIssueCertificate(w http.ResponseWriter, r *http.Request) {
 	if !s.enforceRateLimit(w, r, s.sensitiveLimiter, "prov-cert-issue") {
 		return

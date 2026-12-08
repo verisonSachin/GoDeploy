@@ -54,7 +54,7 @@ func (s *APIServer) handleCreateDeployment(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "environment must be staging or production")
 		return
 	}
-	env, err := s.deploymentEnvironment(r, orgID, app.ID, req.Environment)
+	envVars, secretRefs, err := s.deploymentEnvironment(r, orgID, app, req.Environment)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -63,7 +63,7 @@ func (s *APIServer) handleCreateDeployment(w http.ResponseWriter, r *http.Reques
 	if timeout == 0 {
 		timeout = 900
 	}
-	deployment, payload, err := s.createDeploymentRecord(r, app, imageRef, "", env)
+	deployment, payload, err := s.createDeploymentRecord(r, app, req.Environment, imageRef, "", envVars, secretRefs)
 	if err != nil {
 		writeDeploymentError(w, err)
 		return
@@ -132,7 +132,7 @@ func (s *APIServer) handleRollbackDeployment(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "environment must be staging or production")
 		return
 	}
-	env, err := s.deploymentEnvironment(r, orgID, app.ID, req.Environment)
+	envVars, secretRefs, err := s.deploymentEnvironment(r, orgID, app, req.Environment)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -149,16 +149,17 @@ func (s *APIServer) handleRollbackDeployment(w http.ResponseWriter, r *http.Requ
 			break
 		}
 	}
-	deployment, _, err := s.createDeploymentRecord(r, app, target.ImageRef, currentImage, env)
+	deployment, _, err := s.createDeploymentRecord(r, app, req.Environment, target.ImageRef, currentImage, envVars, secretRefs)
 	if err != nil {
 		writeDeploymentError(w, err)
 		return
 	}
 	rollback := contracts.ApplicationRollbackPayload{
-		ApplicationID: app.ID, DeploymentID: target.ID, TargetImageRef: target.ImageRef,
-		ContainerPort: app.ContainerPort, BindLoopback: true, HealthCheckPath: app.HealthCheck,
+		ApplicationID: app.ID, DeploymentID: target.ID, Environment: req.Environment,
+		TargetImageRef: target.ImageRef,
+		ContainerPort:  app.ContainerPort, BindLoopback: true, HealthCheckPath: app.HealthCheck,
 		RestartPolicy: app.RestartPolicy, CPULimit: app.CPULimit, MemoryLimit: app.MemoryLimit,
-		StoragePaths: app.StoragePaths, Env: env,
+		StoragePaths: app.StoragePaths, Env: envVars, SecretRefs: secretRefs,
 	}
 	op, err := s.enqueueDeployment(r, actor, app, deployment, contracts.OpApplicationRollback, rollback, req.TimeoutSeconds)
 	if err != nil {
@@ -170,11 +171,14 @@ func (s *APIServer) handleRollbackDeployment(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusAccepted, map[string]any{"deployment": deployment, "operation": op})
 }
 
-func (s *APIServer) createDeploymentRecord(r *http.Request, app applications.Application, imageRef, previousImage string, env map[string]string) (deployments.Deployment, contracts.ApplicationDeployPayload, error) {
+func (s *APIServer) createDeploymentRecord(r *http.Request, app applications.Application, environment, imageRef, previousImage string, env map[string]string, secretRefs []string) (deployments.Deployment, contracts.ApplicationDeployPayload, error) {
 	payload := contracts.ApplicationDeployPayload{
-		ApplicationID: app.ID, ImageRef: imageRef, ContainerPort: app.ContainerPort,
+		ApplicationID: app.ID, Environment: environment, ImageRef: imageRef, ContainerPort: app.ContainerPort,
 		BindLoopback: true, HealthCheckPath: app.HealthCheck, RestartPolicy: app.RestartPolicy,
-		CPULimit: app.CPULimit, MemoryLimit: app.MemoryLimit, StoragePaths: app.StoragePaths, Env: env,
+		CPULimit: app.CPULimit, MemoryLimit: app.MemoryLimit, StoragePaths: app.StoragePaths,
+		Env: env, SecretRefs: secretRefs,
+		PreDeployBackup: app.PreDeployBackup, BackupSQLitePath: app.BackupSQLitePath,
+		BackupDestination: app.BackupDestination, MigrationHooks: app.MigrationHooks,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -191,24 +195,20 @@ func (s *APIServer) createDeploymentRecord(r *http.Request, app applications.App
 	return deployment, payload, nil
 }
 
-func (s *APIServer) deploymentEnvironment(r *http.Request, orgID, appID, environment string) (map[string]string, error) {
-	configured, err := s.applicationSvc.GetEnvironment(r.Context(), orgID, appID, environment)
+func (s *APIServer) deploymentEnvironment(r *http.Request, orgID string, app applications.Application, environment string) (map[string]string, []string, error) {
+	vars, secretRefs, err := s.applicationSvc.SplitEnvironment(r.Context(), orgID, app.ID, environment)
 	if err != nil {
 		if errors.Is(err, applications.ErrNotFound) {
-			return map[string]string{}, nil
+			return map[string]string{}, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
-	for _, variable := range configured.Variables {
-		if variable.Secret {
-			return nil, fmt.Errorf("deployment is blocked while encrypted secrets are configured; secret delivery to agents is not yet supported")
+	if len(secretRefs) > 0 {
+		if _, err := s.serverSvc.GetAgentPublicKeyPEM(r.Context(), app.ServerID); err != nil {
+			return nil, nil, fmt.Errorf("enrolled agent public key is required to deliver encrypted secrets: %w", err)
 		}
 	}
-	values, err := s.applicationSvc.ResolveEnvironment(r.Context(), orgID, appID, environment)
-	if err != nil {
-		return nil, err
-	}
-	return values, nil
+	return vars, secretRefs, nil
 }
 
 func (s *APIServer) enqueueDeployment(r *http.Request, actor auth.Actor, app applications.Application, deployment deployments.Deployment, opType contracts.OperationType, payload any, timeout int) (operations.Operation, error) {

@@ -144,9 +144,15 @@ func (OSFileSystem) Stat(path string) (os.FileInfo, error) {
 
 // Provisioner implements typed Phase 5 host provisioning adapters backed by CommandRunner and FileSystem.
 type Provisioner struct {
-	runner      CommandRunner
-	fs          FileSystem
-	healthCheck func(context.Context, int, string) error
+	runner          CommandRunner
+	fs              FileSystem
+	healthCheck     func(context.Context, int, string) error
+	agentPrivKeyPEM string
+}
+
+// SetAgentPrivateKeyPEM configures the agent's private key used to unseal encrypted deployment secrets.
+func (p *Provisioner) SetAgentPrivateKeyPEM(keyPEM string) {
+	p.agentPrivKeyPEM = strings.TrimSpace(keyPEM)
 }
 
 // NewProvisioner creates a Provisioner using the provided runner and fs (defaulting to OS implementations).

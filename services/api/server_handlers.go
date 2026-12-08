@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -340,7 +341,7 @@ func (s *APIServer) handleAgentPoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	env, _, claimed, err := s.opsEngine.ClaimForServer(r.Context(), serverID)
+	env, op, claimed, err := s.opsEngine.ClaimForServer(r.Context(), serverID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to claim operation")
 		return
@@ -348,6 +349,13 @@ func (s *APIServer) handleAgentPoll(w http.ResponseWriter, r *http.Request) {
 	if !claimed {
 		writeJSON(w, http.StatusOK, contracts.AgentPollResponse{})
 		return
+	}
+
+	if sealedEnv, sealErr := s.sealEnvelopeSecrets(r.Context(), op, env); sealErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to seal deployment secrets")
+		return
+	} else {
+		env = sealedEnv
 	}
 
 	signed, err := s.serverSvc.CA().SignEnvelope(env)
@@ -399,6 +407,11 @@ func (s *APIServer) handleAgentResult(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if op.OperationType == contracts.OpCertificateRenewTest && s.provSvc != nil {
+		var p contracts.CertificateRenewTestPayload
+		_ = json.Unmarshal(op.Payload, &p)
+		_ = s.provSvc.RecordRenewalCheckResult(r.Context(), op.OrganizationID, serverID, p.Domain, op.State == contracts.JobStateSucceeded, req.Result.ErrorMessage)
+	}
 	if op.OperationType == contracts.OpApplicationDeploy || op.OperationType == contracts.OpApplicationRollback {
 		if err := s.completeDeploymentOperation(r.Context(), op, req.Result); err != nil && s.logger != nil {
 			s.logger.Error("failed to update deployment result", "operation_id", op.ID, "error", err)
@@ -435,4 +448,64 @@ func (s *APIServer) authenticateAgentMTLS(w http.ResponseWriter, r *http.Request
 	}
 
 	return serverID, certSerial, true
+}
+
+func (s *APIServer) sealEnvelopeSecrets(ctx context.Context, op operations.Operation, env contracts.OperationEnvelope) (contracts.OperationEnvelope, error) {
+	if s.applicationSvc == nil {
+		return env, nil
+	}
+	switch env.Type {
+	case contracts.OpApplicationDeploy:
+		var p contracts.ApplicationDeployPayload
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			return env, err
+		}
+		if len(p.SecretRefs) == 0 {
+			return env, nil
+		}
+		bundle, err := s.buildSealedSecretBundle(ctx, op.OrganizationID, p.ApplicationID, p.Environment, op.ServerID, p.SecretRefs)
+		if err != nil {
+			return env, err
+		}
+		p.SealedSecrets = bundle
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return env, err
+		}
+		env.Payload = raw
+	case contracts.OpApplicationRollback:
+		var p contracts.ApplicationRollbackPayload
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			return env, err
+		}
+		if len(p.SecretRefs) == 0 {
+			return env, nil
+		}
+		bundle, err := s.buildSealedSecretBundle(ctx, op.OrganizationID, p.ApplicationID, p.Environment, op.ServerID, p.SecretRefs)
+		if err != nil {
+			return env, err
+		}
+		p.SealedSecrets = bundle
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return env, err
+		}
+		env.Payload = raw
+	}
+	return env, nil
+}
+
+func (s *APIServer) buildSealedSecretBundle(ctx context.Context, orgID, appID, environment, serverID string, refs []string) (*contracts.SealedSecretBundle, error) {
+	if environment == "" {
+		environment = "production"
+	}
+	secretVals, err := s.applicationSvc.ResolveSecretValues(ctx, orgID, appID, environment, refs)
+	if err != nil {
+		return nil, err
+	}
+	pubPEM, err := s.serverSvc.GetAgentPublicKeyPEM(ctx, serverID)
+	if err != nil {
+		return nil, err
+	}
+	return contracts.SealSecretsForAgent(pubPEM, secretVals)
 }

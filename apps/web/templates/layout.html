@@ -17,43 +17,39 @@
       <nav class="nav">
         <a href="/" class="nav-item{{if or (eq .ActiveNav "overview") (eq .ActiveNav "")}} active{{end}}">Overview</a>
         <div class="nav-group">Workspace</div>
-        <span class="nav-item muted">Projects</span>
         <a href="/applications" class="nav-item{{if eq .ActiveNav "applications"}} active{{end}}">Applications</a>
-        <span class="nav-item muted">Deployments</span>
+        <a href="/deployments" class="nav-item{{if eq .ActiveNav "deployments"}} active{{end}}">Deployments</a>
         <div class="nav-group">Infrastructure</div>
         <a href="/servers" class="nav-item{{if eq .ActiveNav "servers"}} active{{end}}">Servers</a>
-        <span class="nav-item muted">Server Provisioning</span>
-        <span class="nav-item muted">Users &amp; SSH</span>
-        <span class="nav-item muted">Firewall</span>
-        <span class="nav-item muted">Docker</span>
-        <div class="nav-group">Networking</div>
-        <span class="nav-item muted">Domains</span>
-        <span class="nav-item muted">TLS Certificates</span>
-        <span class="nav-item muted">Reverse Proxy</span>
+        <a href="/domains" class="nav-item{{if eq .ActiveNav "domains"}} active{{end}}">Domains &amp; TLS</a>
         <div class="nav-group">Operations</div>
-        <span class="nav-item muted">Logs</span>
-        <span class="nav-item muted">Monitoring</span>
-        <span class="nav-item muted">Backups &amp; Restore</span>
-        <span class="nav-item muted">Activity / Audit</span>
-        <div class="nav-group">Settings</div>
-        <span class="nav-item muted">Members &amp; Roles</span>
-        <span class="nav-item muted">Secrets</span>
+        <a href="/operations" class="nav-item{{if eq .ActiveNav "operations"}} active{{end}}">Operations &amp; Orchestrator</a>
+        <a href="/audit" class="nav-item{{if eq .ActiveNav "audit"}} active{{end}}">Activity / Audit</a>
         <div class="nav-group">Session</div>
+        {{if .UserEmail}}
+        <span class="nav-item muted" style="font-size:0.78rem;">{{.UserEmail}}</span>
         <form action="/api/v1/auth/logout" method="post" style="margin:0;">
           <button type="submit" class="nav-item" style="width:100%; text-align:left; background:none; border:none; cursor:pointer; font:inherit; color:inherit; padding:0.4rem 0.6rem;">Sign out</button>
         </form>
+        {{else}}
+        <a href="/login" class="nav-item">Sign in</a>
+        {{end}}
       </nav>
     </aside>
     <main class="main">
       <header class="topbar">
         <h1>{{.Title}}</h1>
-        <div id="cp-status" class="status-pill">Control Plane: Online ({{.Env}})</div>
+        <div style="display:flex; gap:0.6rem; align-items:center;">
+          {{if .OrgName}}<span class="badge">{{.OrgName}}</span>{{end}}
+          <div id="cp-status" class="status-pill">Control Plane: Online ({{.Env}})</div>
+        </div>
       </header>
       <section class="content">
         {{template "content" .}}
       </section>
     </main>
   </div>
+  <script src="/static/console.js" defer></script>
 </body>
 </html>
 {{end}}

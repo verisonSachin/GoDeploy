@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -1635,5 +1637,287 @@ func TestPhase5ServerProvisioningBaselineAndSafetyGuards(t *testing.T) {
 		if !strings.Contains(htmlBody, want) {
 			t.Fatalf("expected %q in GET /servers/%s HTML", want, serverID)
 		}
+	}
+}
+
+func TestPhase9SealedSecretDeliveryAndGitHubPushWebhook(t *testing.T) {
+	cfg := config.ControlPlaneConfig{
+		Env: "test", HTTPAddr: ":0", LogLevel: "error", LogFormat: "json", ShutdownTimeout: 5 * time.Second,
+	}
+	logger, _ := logging.New("error", "json", io.Discard)
+	auditStore := audit.NewMemoryStore()
+	opsEngine := operations.NewEngine(operations.EngineConfig{
+		Store: operations.NewMemoryStore(), AuditStore: auditStore, PayloadValidator: contracts.ValidatePayload,
+	})
+	ca, err := servers.NewInternalCA("", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &fakeBootstrapTransport{}
+	serverSvc, err := servers.NewService(servers.ServiceConfig{
+		Store: servers.NewMemoryStore(), CA: ca, Transport: transport, AuditStore: auditStore,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := buildRouter(cfg, logger, appDependencies{
+		authSvc: auth.NewService(auth.NewMemoryStore(), 24*time.Hour),
+		orgSvc: organizations.NewService(organizations.NewMemoryStore()),
+		projectSvc: projects.NewService(projects.NewMemoryStore()),
+		auditStore: auditStore, opsEngine: opsEngine, serverSvc: serverSvc, bootstrapTransport: transport,
+	})
+	if err != nil {
+		t.Fatalf("build router: %v", err)
+	}
+
+	ts := httptest.NewUnstartedServer(router)
+	ts.TLS = &tls.Config{
+		ClientAuth: tls.VerifyClientCertIfGiven,
+		ClientCAs:  ca.CertPool(),
+		MinVersion: tls.VersionTLS12,
+	}
+	ts.StartTLS()
+	defer ts.Close()
+	baseClient := ts.Client()
+
+	// Register org + project + server
+	resp, body := doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/auth/register", "", nil, map[string]any{
+		"email": "p9-owner@example.test", "display_name": "P9 Owner",
+		"password": "p9-secure-password", "org_slug": "p9-org", "org_name": "P9 Org",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("register: %d %s", resp.StatusCode, string(body))
+	}
+	var regResp struct {
+		Token        string `json:"token"`
+		Organization struct {
+			ID string `json:"id"`
+		} `json:"organization"`
+	}
+	_ = json.Unmarshal(body, &regResp)
+	orgID, tok := regResp.Organization.ID, regResp.Token
+
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/projects", tok, nil, map[string]any{
+		"slug": "p9-proj", "name": "P9 Project",
+	})
+	var projResp struct {
+		Project struct {
+			ID string `json:"id"`
+		} `json:"project"`
+	}
+	_ = json.Unmarshal(body, &projResp)
+	projID := projResp.Project.ID
+
+	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/servers", tok, nil, map[string]any{
+		"name": "p9-vps", "host": "203.0.113.55", "ssh_port": 22, "ssh_user": "ubuntu",
+		"project_id": projID, "host_key_fingerprint": fp,
+	})
+	var srvResp struct {
+		Server struct {
+			ID string `json:"id"`
+		} `json:"server"`
+	}
+	_ = json.Unmarshal(body, &srvResp)
+	srvID := srvResp.Server.ID
+
+	// Create app with backup + migration hooks + domains
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/projects/"+projID+"/applications", tok, nil, map[string]any{
+		"server_id":          srvID,
+		"slug":               "p9-app",
+		"name":               "P9 App",
+		"repository_url":     "https://github.com/acme/p9-app.git",
+		"branch":             "main",
+		"image_ref":          "ghcr.io/acme/p9-app:v1",
+		"build_mode":         "managed",
+		"container_port":     8080,
+		"health_check_path":  "/healthz",
+		"domains":            []string{"api.example.com", "alt.example.com"},
+		"pre_deploy_backup":  true,
+		"backup_sqlite_path": "/var/lib/p9/app.db",
+		"migration_hooks": []map[string]any{
+			{"name": "migrate", "command": "/app/migrate", "args": []string{"up"}, "order": 1},
+		},
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create app: %d %s", resp.StatusCode, string(body))
+	}
+	var appResp struct {
+		Application struct {
+			ID      string   `json:"id"`
+			Domains []string `json:"domains"`
+		} `json:"application"`
+	}
+	_ = json.Unmarshal(body, &appResp)
+	appID := appResp.Application.ID
+	if len(appResp.Application.Domains) != 2 {
+		t.Fatalf("expected 2 domains on app, got %v", appResp.Application.Domains)
+	}
+
+	// Connect GitHub + send signed push webhook
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/providers/github/connect", tok, nil, map[string]any{
+		"account": "acme", "github_token": "ghp_testtoken12345", "webhook_secret": "whsec_test_123",
+		"ghcr_username": "acme", "ghcr_token": "ghp_ghcr12345",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("connect github: %d %s", resp.StatusCode, string(body))
+	}
+	var connResp struct {
+		Connection struct {
+			ID string `json:"id"`
+		} `json:"connection"`
+	}
+	_ = json.Unmarshal(body, &connResp)
+
+	pushBody, _ := json.Marshal(map[string]any{
+		"ref":   "refs/heads/main",
+		"after": "0123456789abcdef0123456789abcdef01234567",
+		"repository": map[string]any{
+			"full_name": "acme/p9-app",
+			"clone_url": "https://github.com/acme/p9-app.git",
+		},
+	})
+	mac := hmac.New(sha256.New, []byte("whsec_test_123"))
+	mac.Write(pushBody)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	whReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/providers/"+connResp.Connection.ID+"/webhook", bytes.NewReader(pushBody))
+	whReq.Header.Set("Content-Type", "application/json")
+	whReq.Header.Set("X-GitHub-Event", "push")
+	whReq.Header.Set("X-Hub-Signature-256", sig)
+	whResp, err := baseClient.Do(whReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whBody, _ := io.ReadAll(whResp.Body)
+	whResp.Body.Close()
+	if whResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("webhook push: %d %s", whResp.StatusCode, string(whBody))
+	}
+	var whParsed struct {
+		TriggeredBuilds []string `json:"triggered_builds"`
+	}
+	_ = json.Unmarshal(whBody, &whParsed)
+	if len(whParsed.TriggeredBuilds) != 1 {
+		t.Fatalf("expected 1 triggered build from push webhook, got %s", string(whBody))
+	}
+
+	// Test domain reachability + app domain configure
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/servers/"+srvID+"/domains/reachability", tok, nil, map[string]any{
+		"domain": "api.example.com", "ports": []int{80, 443},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("domain reachability: %d %s", resp.StatusCode, string(body))
+	}
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/domains/configure", tok, nil, map[string]any{
+		"enable_https": false,
+	})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("configure app domains: %d %s", resp.StatusCode, string(body))
+	}
+
+	// Save encrypted secret; before agent enrollment, deploy is blocked (422)
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPut, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/environments/production", tok, nil, map[string]any{
+		"variables": map[string]string{"APP_ENV": "production"},
+		"secrets":   map[string]string{"DB_SECRET": "top-secret-p9-value"},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save env: %d %s", resp.StatusCode, string(body))
+	}
+	resp, _ = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/deployments", tok, nil, map[string]any{"environment": "production"})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 before agent enrolled, got %d", resp.StatusCode)
+	}
+
+	// Bootstrap and enroll agent with mTLS
+	bPrivPEM, _ := generateTestECDSAKeyPairPEM(t)
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/servers/"+srvID+"/preflight", tok, nil, map[string]any{
+		"type": "ephemeral_ssh_key", "ssh_user": "ubuntu", "private_key_pem": bPrivPEM,
+	})
+	var planRec servers.BootstrapPlanRecord
+	_ = json.Unmarshal(body, &planRec)
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/servers/"+srvID+"/bootstrap", tok, nil, map[string]any{
+		"plan_id": planRec.ID, "confirmation_id": "conf-p9", "approved": true,
+		"credential": map[string]any{"type": "ephemeral_ssh_key", "ssh_user": "ubuntu", "private_key_pem": bPrivPEM},
+	})
+	var bootResp struct {
+		EnrollmentToken string `json:"enrollment_token"`
+	}
+	_ = json.Unmarshal(body, &bootResp)
+
+	agentPrivPEM, agentPubPEM := generateTestECDSAKeyPairPEM(t)
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/agent/v1/enroll", "", nil, map[string]any{
+		"server_id": srvID, "enrollment_token": bootResp.EnrollmentToken,
+		"public_key_pem": agentPubPEM, "agent_version": "0.1.0",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("enroll agent: %d %s", resp.StatusCode, string(body))
+	}
+	var enrollResp contracts.AgentEnrollResponse
+	_ = json.Unmarshal(body, &enrollResp)
+
+	// Drain queued nginx configure ops first so poll gets deployment op
+	agentCert, err := tls.X509KeyPair([]byte(enrollResp.CertPEM), []byte(agentPrivPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mtlsTransport := ts.Client().Transport.(*http.Transport).Clone()
+	mtlsTransport.TLSClientConfig.Certificates = []tls.Certificate{agentCert}
+	mtlsClient := &http.Client{Transport: mtlsTransport}
+	for {
+		pResp, pBody := doHTTPJSON(t, mtlsClient, http.MethodPost, ts.URL+"/agent/v1/operations/poll", "", map[string]string{"X-GoDeploy-Server-ID": srvID}, map[string]any{"server_id": srvID})
+		if pResp.StatusCode != http.StatusOK {
+			t.Fatalf("poll drain: %d", pResp.StatusCode)
+		}
+		var pr contracts.AgentPollResponse
+		_ = json.Unmarshal(pBody, &pr)
+		if pr.Operation == nil {
+			break
+		}
+		_, _ = doHTTPJSON(t, mtlsClient, http.MethodPost, ts.URL+"/agent/v1/operations/"+pr.Operation.Envelope.OperationID+"/result", "", nil, contracts.AgentResultRequest{
+			Result: contracts.OperationResult{OperationID: pr.Operation.Envelope.OperationID, IdempotencyKey: pr.Operation.Envelope.IdempotencyKey, State: contracts.JobStateSucceeded},
+		})
+	}
+
+	// Now deploy WITH encrypted secret -> 202 Accepted!
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/deployments", tok, nil, map[string]any{"environment": "production"})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("deploy with enrolled agent failed: %d %s", resp.StatusCode, string(body))
+	}
+	var depResp struct {
+		Operation struct {
+			ID string `json:"id"`
+		} `json:"operation"`
+	}
+	_ = json.Unmarshal(body, &depResp)
+
+	// Stored operation MUST NOT contain plaintext secret!
+	resp, body = doHTTPJSON(t, baseClient, http.MethodGet, ts.URL+"/api/v1/orgs/"+orgID+"/operations/"+depResp.Operation.ID, tok, nil, nil)
+	if resp.StatusCode != http.StatusOK || strings.Contains(string(body), "top-secret-p9-value") {
+		t.Fatalf("stored operation exposed plaintext secret or failed: %d %s", resp.StatusCode, string(body))
+	}
+
+	// Agent polls over mTLS -> receives SealedSecrets that ONLY agentPrivPEM can unseal!
+	resp, body = doHTTPJSON(t, mtlsClient, http.MethodPost, ts.URL+"/agent/v1/operations/poll", "", map[string]string{"X-GoDeploy-Server-ID": srvID}, map[string]any{"server_id": srvID})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("agent poll: %d %s", resp.StatusCode, string(body))
+	}
+	var pollResp contracts.AgentPollResponse
+	_ = json.Unmarshal(body, &pollResp)
+	if pollResp.Operation == nil {
+		t.Fatal("expected claimed deployment operation")
+	}
+	var deployPayload contracts.ApplicationDeployPayload
+	if err := json.Unmarshal(pollResp.Operation.Envelope.Payload, &deployPayload); err != nil {
+		t.Fatal(err)
+	}
+	if deployPayload.SealedSecrets == nil {
+		t.Fatal("expected SealedSecrets in polled envelope")
+	}
+	unsealed, err := contracts.UnsealSecretsForAgent(agentPrivPEM, deployPayload.SealedSecrets)
+	if err != nil {
+		t.Fatalf("UnsealSecretsForAgent: %v", err)
+	}
+	if unsealed["DB_SECRET"] != "top-secret-p9-value" {
+		t.Fatalf("unexpected unsealed secret value: %+v", unsealed)
 	}
 }

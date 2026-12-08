@@ -1,0 +1,22 @@
+{{define "orchestrator_partial"}}
+<p class="desc">
+  <strong>Control-Plane Orchestrator:</strong> {{if .WorkerID}}{{.WorkerID}}{{else}}control-plane{{end}} ·
+  <strong>Status:</strong> <span style="color:var(--ok);">{{if .Status}}{{.Status}}{{else}}observing{{end}}</span> ·
+  <strong>Cycles:</strong> {{.Cycles}}{{if .LastCycleAt}} · <strong>Last Tick:</strong> {{.LastCycleAt}}{{end}}
+</p>
+<p class="desc" style="margin-top:0.35rem;">
+  <strong>Standalone Scheduler:</strong>
+  {{if .ExternalReachable}}
+    <span style="color:var(--ok);">Live</span> at <code>{{.ExternalURL}}</code> (<code>{{.ExternalWorkerID}}</code>, {{.ExternalCycles}} cycles)
+  {{else}}
+    Not reachable at <code>{{.ExternalURL}}</code> (in-process orchestrator active)
+  {{end}}
+</p>
+<p class="desc" style="margin-top:0.35rem;">
+  <strong>Operation Queue:</strong>
+  Queued: <strong>{{.QueuedCount}}</strong> ·
+  Running: <strong>{{.RunningCount}}</strong> ·
+  Succeeded: <strong>{{.SucceededCount}}</strong> ·
+  Failed: <strong>{{.FailedCount}}</strong>
+</p>
+{{end}}

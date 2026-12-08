@@ -1,32 +1,103 @@
 {{define "content"}}
 <div class="panel">
   <h3>Applications</h3>
-  <p class="desc">Application configuration is scoped to a project and managed server. Environment secrets are encrypted and never returned in plaintext.</p>
+  <p class="desc">Application configuration is scoped to a project and managed server. Environment secrets are AES-256-GCM encrypted at rest and sealed to the target agent's key on dispatch.</p>
+  <div id="app-action-feedback" class="feedback" role="status" aria-live="polite"></div>
   {{if .Applications}}
-  <table style="width:100%; border-collapse:collapse; margin-top:0.75rem; font-size:0.9rem;">
+  <table class="tbl">
     <thead>
-      <tr style="text-align:left; border-bottom:1px solid var(--border); color:var(--muted);">
-        <th style="padding:0.5rem;">Application</th>
-        <th style="padding:0.5rem;">Project</th>
-        <th style="padding:0.5rem;">Repository / Branch</th>
-        <th style="padding:0.5rem;">Build</th>
-        <th style="padding:0.5rem;">Runtime</th>
+      <tr>
+        <th>Application</th>
+        <th>Project</th>
+        <th>Repository / Branch</th>
+        <th>Domains &amp; Safety</th>
+        <th>Runtime</th>
+        <th>Actions</th>
       </tr>
     </thead>
     <tbody>
       {{range .Applications}}
-      <tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:0.5rem;"><strong>{{.Name}}</strong><br><span class="desc">{{.Slug}}</span></td>
-        <td style="padding:0.5rem;">{{.Project}}</td>
-        <td style="padding:0.5rem;"><code>{{.RepositoryURL}}</code><br>{{.Branch}}</td>
-        <td style="padding:0.5rem;">{{.BuildMode}}</td>
-        <td style="padding:0.5rem;">127.0.0.1:{{.ContainerPort}}<br><span class="desc">{{.ImageRef}}</span></td>
+      <tr>
+        <td><strong>{{.Name}}</strong><br><span class="desc">{{.Slug}} · {{.BuildMode}}</span></td>
+        <td>{{.Project}}</td>
+        <td><code>{{.RepositoryURL}}</code><br><span class="desc">{{.Branch}}</span></td>
+        <td>
+          {{if .Domains}}{{range .Domains}}<span class="badge" style="margin-right:0.25rem; margin-bottom:0.2rem;">{{.}}</span>{{end}}<br>{{end}}
+          <span class="desc">Backup: {{if .PreDeployBackup}}SQLite pre-deploy{{else}}disabled{{end}}</span>
+        </td>
+        <td><code>127.0.0.1:{{.ContainerPort}}</code><br><span class="desc">{{if .ImageRef}}{{.ImageRef}}{{else}}pending build{{end}}</span></td>
+        <td>
+          <div style="display:flex; flex-direction:column; gap:0.35rem;">
+            <button type="button" class="btn js-deploy-app"
+              data-endpoint="/api/v1/orgs/{{.OrganizationID}}/applications/{{.ID}}/deployments"
+              data-env="production">Deploy</button>
+            <button type="button" class="btn secondary js-configure-app-domains"
+              data-endpoint="/api/v1/orgs/{{.OrganizationID}}/applications/{{.ID}}/domains/configure">Sync Nginx Domains</button>
+          </div>
+        </td>
       </tr>
       {{end}}
     </tbody>
   </table>
   {{else}}
-  <p class="desc">No applications are configured for the active workspace session. Use the organization API to create an application in a project.</p>
+  <p class="desc" style="margin-top:0.5rem;">No applications are configured for the active workspace session.</p>
   {{end}}
 </div>
+
+{{if and .OrganizationID .Projects .Servers}}
+<div class="panel">
+  <h3>Create Application</h3>
+  <p class="desc">Register a Go web application bound to loopback (`127.0.0.1`) with optional pre-deploy SQLite backup and domains.</p>
+  <form id="create-app-form" data-org-id="{{.OrganizationID}}" class="form-grid">
+    <label class="field">
+      <span>Project</span>
+      <select name="project_id" class="input" required>
+        {{range .Projects}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+      </select>
+    </label>
+    <label class="field">
+      <span>Target Server</span>
+      <select name="server_id" class="input" required>
+        {{range .Servers}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+      </select>
+    </label>
+    <label class="field">
+      <span>Slug</span>
+      <input name="slug" class="input" required placeholder="billing-api">
+    </label>
+    <label class="field">
+      <span>Display Name</span>
+      <input name="name" class="input" required placeholder="Billing API">
+    </label>
+    <label class="field">
+      <span>GitHub Repository URL</span>
+      <input name="repository_url" class="input" required placeholder="https://github.com/acme/billing-api.git">
+    </label>
+    <label class="field">
+      <span>Branch</span>
+      <input name="branch" class="input" value="main" required>
+    </label>
+    <label class="field">
+      <span>Image Reference</span>
+      <input name="image_ref" class="input" placeholder="ghcr.io/acme/billing-api:v1.0.0">
+    </label>
+    <label class="field">
+      <span>Container Port</span>
+      <input name="container_port" type="number" class="input" value="8080" min="1" max="65535" required>
+    </label>
+    <label class="field">
+      <span>Health Check Path</span>
+      <input name="health_check_path" class="input" value="/healthz">
+    </label>
+    <label class="field">
+      <span>Domains (comma-separated)</span>
+      <input name="domains" class="input" placeholder="billing.acme.test, api.acme.test">
+    </label>
+    <div style="grid-column: 1 / -1; display:flex; gap:0.75rem; align-items:center;">
+      <button type="submit" class="btn">Create Application</button>
+      <span id="create-app-status" class="desc"></span>
+    </div>
+  </form>
+</div>
+{{end}}
 {{end}}

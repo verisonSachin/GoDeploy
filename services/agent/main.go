@@ -530,7 +530,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	exec := executor.NewWithJournal(journal)
+	exec := executor.NewWithJournalAndKey(journal, cfg.ClientKeyPEM)
 	runner, err := NewRunner(cfg, cpClient, exec, journal)
 	if err != nil {
 		logger.Error("failed to initialize agent runner", "error", err)

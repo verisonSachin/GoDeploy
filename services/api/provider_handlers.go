@@ -1,13 +1,17 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/godeploy/godeploy/internal/audit"
 	"github.com/godeploy/godeploy/internal/auth"
+	"github.com/godeploy/godeploy/internal/operations"
 	"github.com/godeploy/godeploy/internal/providers"
+	"github.com/godeploy/godeploy/pkg/contracts"
 )
 
 func (s *APIServer) handleConnectGitHub(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +161,123 @@ func (s *APIServer) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) 
 		writeError(w, status, err.Error())
 		return
 	}
+
+	eventName := strings.ToLower(strings.TrimSpace(r.Header.Get("X-GitHub-Event")))
+	if eventName == "" || eventName == "push" {
+		var push struct {
+			Ref        string `json:"ref"`
+			After      string `json:"after"`
+			Deleted    bool   `json:"deleted"`
+			Repository struct {
+				FullName string `json:"full_name"`
+				CloneURL string `json:"clone_url"`
+				HTMLURL  string `json:"html_url"`
+				SSHURL   string `json:"ssh_url"`
+			} `json:"repository"`
+		}
+		if err := json.Unmarshal(body, &push); err == nil && !push.Deleted &&
+			strings.HasPrefix(push.Ref, "refs/heads/") &&
+			len(push.After) >= 40 && !strings.HasPrefix(push.After, "00000000") {
+			branch := strings.TrimPrefix(push.Ref, "refs/heads/")
+			triggeredBuilds := make([]string, 0)
+			if s.applicationSvc != nil && s.opsEngine != nil {
+				apps, _ := s.applicationSvc.List(r.Context(), orgID, "")
+				for _, app := range apps {
+					if app.Branch != branch || !repoURLMatches(app.RepositoryURL, push.Repository.FullName, push.Repository.CloneURL, push.Repository.HTMLURL, push.Repository.SSHURL) {
+						continue
+					}
+					imageName := app.ImageRef
+					if imageName == "" {
+						repoPart := strings.ToLower(strings.TrimSpace(push.Repository.FullName))
+						if repoPart == "" {
+							repoPart = app.Slug
+						}
+						imageName = "ghcr.io/" + repoPart + ":" + push.After[:12]
+					}
+					buildID := "wb-" + app.Slug + "-" + push.After[:12]
+					payload := contracts.GoBuildPayload{
+						BuildID:        buildID,
+						RepositoryURL:  app.RepositoryURL,
+						Branch:         branch,
+						CommitSHA:      push.After,
+						BuildMode:      app.BuildMode,
+						DockerfilePath: app.DockerfilePath,
+						BuildContext:   app.BuildContext,
+						Package:        app.Package,
+						CGOEnabled:     app.CGOEnabled,
+						CGORuntimeLibs: app.CGORuntimeLibs,
+						ImageName:      imageName,
+						CPULimit:       app.CPULimit,
+						MemoryLimit:    app.MemoryLimit,
+						TimeoutSeconds: 900,
+					}
+					raw, marshalErr := json.Marshal(payload)
+					if marshalErr == nil && contracts.ValidatePayload(contracts.OpGoBuild, raw) == nil {
+						op, _, enqErr := s.opsEngine.Enqueue(r.Context(), operations.CreateRequest{
+							OrganizationID:  orgID,
+							ProjectID:       app.ProjectID,
+							ServerID:        app.ServerID,
+							ResourceLockKey: "server:" + app.ServerID,
+							Type:            contracts.OpGoBuild,
+							IdempotencyKey:  "webhook-build:" + app.ID + ":" + push.After,
+							TimeoutSeconds:  900,
+							Retryable:       false,
+							ActorRole:       contracts.Role("webhook"),
+							Payload:         raw,
+						})
+						if enqErr == nil {
+							triggeredBuilds = append(triggeredBuilds, op.ID)
+							s.recordAudit(r, audit.Event{
+								OrganizationID: orgID,
+								ProjectID:      app.ProjectID,
+								ServerID:       app.ServerID,
+								ActorRole:      contracts.Role("webhook"),
+								Action:         "provider.github.push_triggered",
+								ResourceType:   "application",
+								ResourceID:     app.ID,
+								OperationID:    op.ID,
+								RedactedParams: map[string]any{"branch": branch, "commit_sha": push.After, "build_id": buildID},
+								Outcome:        audit.OutcomeSucceeded,
+							})
+						}
+					}
+				}
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"status":           "accepted",
+				"event":            "push",
+				"branch":           branch,
+				"commit_sha":       push.After,
+				"triggered_builds": triggeredBuilds,
+			})
+			return
+		}
+	}
+
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
+}
+
+func repoURLMatches(appRepo, fullName string, candidates ...string) bool {
+	norm := func(v string) string {
+		v = strings.TrimSpace(strings.ToLower(v))
+		v = strings.TrimSuffix(v, ".git")
+		v = strings.TrimPrefix(v, "https://github.com/")
+		v = strings.TrimPrefix(v, "git@github.com:")
+		return strings.Trim(v, "/")
+	}
+	target := norm(appRepo)
+	if target == "" {
+		return false
+	}
+	if fullName != "" && target == norm(fullName) {
+		return true
+	}
+	for _, c := range candidates {
+		if c != "" && norm(c) == target {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *APIServer) handleRecordRelease(w http.ResponseWriter, r *http.Request) {
