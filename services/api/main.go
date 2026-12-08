@@ -18,6 +18,7 @@ import (
 	"github.com/godeploy/godeploy/internal/audit"
 	"github.com/godeploy/godeploy/internal/auth"
 	"github.com/godeploy/godeploy/internal/config"
+	"github.com/godeploy/godeploy/internal/deployments"
 	"github.com/godeploy/godeploy/internal/health"
 	"github.com/godeploy/godeploy/internal/logging"
 	"github.com/godeploy/godeploy/internal/operations"
@@ -37,6 +38,7 @@ type appDependencies struct {
 	orgSvc             *organizations.Service
 	projectSvc         *projects.Service
 	applicationSvc     *applications.Service
+	deploymentSvc      *deployments.Service
 	auditStore         audit.Store
 	opsEngine          *operations.Engine
 	serverSvc          *servers.Service
@@ -222,6 +224,9 @@ func buildRouter(cfg config.ControlPlaneConfig, logger *slog.Logger, deps appDep
 	)
 	api.providerSvc = deps.providerSvc
 	api.applicationSvc = deps.applicationSvc
+	if deps.deploymentSvc != nil {
+		api.deploymentSvc = deps.deploymentSvc
+	}
 	api.Register(mux)
 
 	return mux, nil

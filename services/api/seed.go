@@ -18,10 +18,7 @@ import (
 	"github.com/godeploy/godeploy/internal/auth"
 	"github.com/godeploy/godeploy/internal/deployments"
 	"github.com/godeploy/godeploy/internal/operations"
-	"github.com/godeploy/godeploy/internal/organizations"
-	"github.com/godeploy/godeploy/internal/projects"
 	"github.com/godeploy/godeploy/internal/provisioning"
-	"github.com/godeploy/godeploy/internal/servers"
 	"github.com/godeploy/godeploy/pkg/contracts"
 )
 
@@ -220,7 +217,7 @@ func seedDevelopmentData(ctx context.Context, deps appDependencies, logger *slog
 	}
 
 	if deps.auditStore != nil {
-		_, _ = deps.auditStore.Append(ctx, audit.Event{
+		_ = deps.auditStore.Append(ctx, audit.Event{
 			OrganizationID: org.ID,
 			ProjectID:      project.ID,
 			ServerID:       srv.ID,

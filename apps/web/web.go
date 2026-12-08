@@ -109,6 +109,7 @@ type ApplicationsPageViewModel struct {
 	Env            string
 	Status         string
 	ActiveNav      string
+	OrgName        string
 	UserEmail      string
 	OrganizationID string
 	Projects       []OptionItem
@@ -186,6 +187,7 @@ type ServersPageViewModel struct {
 	Env            string
 	Status         string
 	ActiveNav      string
+	OrgName        string
 	UserEmail      string
 	OrganizationID string
 	Projects       []OptionItem
@@ -199,6 +201,7 @@ type ServerDetailPageViewModel struct {
 	Env       string
 	Status    string
 	ActiveNav string
+	OrgName   string
 	UserEmail string
 	Detail    ServerDetailView
 }
@@ -225,6 +228,7 @@ type DeploymentsPageViewModel struct {
 	Env         string
 	Status      string
 	ActiveNav   string
+	OrgName     string
 	UserEmail   string
 	Deployments []DeploymentSummaryView
 }
@@ -252,6 +256,7 @@ type OperationsPageViewModel struct {
 	Env          string
 	Status       string
 	ActiveNav    string
+	OrgName      string
 	UserEmail    string
 	Orchestrator OrchestratorStatusView
 	Operations   []OperationSummaryView
@@ -277,6 +282,7 @@ type DomainsPageViewModel struct {
 	Env       string
 	Status    string
 	ActiveNav string
+	OrgName   string
 	UserEmail string
 	Domains   []DomainEntryView
 	Servers   []OptionItem
@@ -299,6 +305,7 @@ type AuditPageViewModel struct {
 	Env       string
 	Status    string
 	ActiveNav string
+	OrgName   string
 	UserEmail string
 	Events    []AuditEventView
 }
@@ -330,22 +337,22 @@ type ConsoleProvider interface {
 
 // Handler serves embedded Go HTML templates, HTMX partials, and static assets.
 type Handler struct {
-	overviewTmpl     *template.Template
-	loginTmpl        *template.Template
-	serversTmpl      *template.Template
-	serverDetailTmpl *template.Template
-	applicationsTmpl *template.Template
-	deploymentsTmpl  *template.Template
-	operationsTmpl   *template.Template
-	domainsTmpl      *template.Template
-	auditTmpl        *template.Template
-	partialTmpl      *template.Template
-	orchPartialTmpl  *template.Template
-	staticHTTP       http.Handler
-	version          string
-	env              string
-	serverLister     ServerLister
-	baselineProvider BaselineProvider
+	overviewTmpl      *template.Template
+	loginTmpl         *template.Template
+	serversTmpl       *template.Template
+	serverDetailTmpl  *template.Template
+	applicationsTmpl  *template.Template
+	deploymentsTmpl   *template.Template
+	operationsTmpl    *template.Template
+	domainsTmpl       *template.Template
+	auditTmpl         *template.Template
+	partialTmpl       *template.Template
+	orchPartialTmpl   *template.Template
+	staticHTTP        http.Handler
+	version           string
+	env               string
+	serverLister      ServerLister
+	baselineProvider  BaselineProvider
 	applicationLister ApplicationLister
 	consoleProvider   ConsoleProvider
 }
