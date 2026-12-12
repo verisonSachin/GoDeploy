@@ -40,8 +40,8 @@ func TestLoadEmbeddedMigrations(t *testing.T) {
 		t.Fatalf("expected first migration version 0001, got %q", migs[0].Version)
 	}
 	latest := migs[len(migs)-1]
-	if latest.Version != "0010" || latest.Name != "0010_backup_schedules_and_records.sql" {
-		t.Fatalf("expected latest migration 0010_backup_schedules_and_records.sql, got %q %q", latest.Version, latest.Name)
+	if latest.Version != "0011" || latest.Name != "0011_mfa_totp.sql" {
+		t.Fatalf("expected latest migration 0011_mfa_totp.sql, got %q %q", latest.Version, latest.Name)
 	}
 }
 

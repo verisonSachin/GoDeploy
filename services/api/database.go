@@ -11,6 +11,7 @@ import (
 	"github.com/godeploy/godeploy/internal/applications"
 	"github.com/godeploy/godeploy/internal/audit"
 	"github.com/godeploy/godeploy/internal/auth"
+	"github.com/godeploy/godeploy/internal/backups"
 	"github.com/godeploy/godeploy/internal/config"
 	"github.com/godeploy/godeploy/internal/db"
 	"github.com/godeploy/godeploy/internal/deployments"
@@ -100,6 +101,7 @@ func newDatabaseDependencies(cfg config.ControlPlaneConfig, conn *sql.DB) (appDe
 		serverSvc:          serverSvc,
 		provSvc:            provSvc,
 		providerSvc:        providerSvc,
+		backupStore:        backups.NewSQLStore(conn),
 		bootstrapTransport: transport,
 	}, nil
 }

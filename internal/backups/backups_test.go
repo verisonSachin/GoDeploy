@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func validSchedule() Schedule {
@@ -42,6 +43,29 @@ func TestScheduleValidationAndPersistence(t *testing.T) {
 	records, err := store.ListRecords(context.Background(), s.OrganizationID, s.ApplicationID)
 	if err != nil || len(records) != 1 || records[0].ID != record.ID {
 		t.Fatalf("unexpected records: %+v err=%v", records, err)
+	}
+}
+
+func TestExternalDestinationAndRetention(t *testing.T) {
+	for _, raw := range []string{"", "s3://backups.example/acme/app-1"} {
+		if err := ValidateExternalDestination(raw); err != nil {
+			t.Fatalf("expected destination %q to be valid, got %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"https://backups.example/app", "s3://user:secret@bucket/path", "not-a-url"} {
+		if err := ValidateExternalDestination(raw); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("expected destination %q to be rejected, got %v", raw, err)
+		}
+	}
+
+	records := []Record{
+		{ID: "oldest", CreatedAt: time.Unix(1, 0)},
+		{ID: "middle", CreatedAt: time.Unix(2, 0)},
+		{ID: "newest", CreatedAt: time.Unix(3, 0)},
+	}
+	pruned := RecordsToPrune(records, 2)
+	if len(pruned) != 1 || pruned[0].ID != "oldest" {
+		t.Fatalf("unexpected retention pruning: %+v", pruned)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/godeploy/godeploy/internal/applications"
 	"github.com/godeploy/godeploy/internal/audit"
 	"github.com/godeploy/godeploy/internal/auth"
+	"github.com/godeploy/godeploy/internal/backups"
 	"github.com/godeploy/godeploy/internal/config"
 	"github.com/godeploy/godeploy/internal/deployments"
 	"github.com/godeploy/godeploy/internal/health"
@@ -45,6 +46,7 @@ type appDependencies struct {
 	serverSvc          *servers.Service
 	provSvc            *provisioning.Service
 	providerSvc        *providers.Service
+	backupStore        backups.Store
 	bootstrapTransport servers.BootstrapTransport
 	dnsResolver        provisioning.DNSResolver
 }
@@ -87,6 +89,7 @@ func newDefaultDependencies() appDependencies {
 		opsEngine:          opsEngine,
 		serverSvc:          serverSvc,
 		provSvc:            provSvc,
+		backupStore:        backups.NewMemoryStore(),
 		bootstrapTransport: transport,
 	}
 }
@@ -225,6 +228,9 @@ func buildRouter(cfg config.ControlPlaneConfig, logger *slog.Logger, deps appDep
 	)
 	api.providerSvc = deps.providerSvc
 	api.applicationSvc = deps.applicationSvc
+	if deps.backupStore != nil {
+		api.backupStore = deps.backupStore
+	}
 	if deps.deploymentSvc != nil {
 		api.deploymentSvc = deps.deploymentSvc
 	}

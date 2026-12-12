@@ -2,7 +2,7 @@
 
 Self-hostable web platform for provisioning and managing Ubuntu VPS infrastructure and deploying Go web applications from a single interface.
 
-> Status: **Phases 0–11 foundations implemented and substantially verified** — Authentication/RBAC, durable operations, server bootstrap/provisioning, GitHub/GHCR metadata, typed builds, deployment and rollback, sealed secrets, migration hooks, pre-deployment SQLite backup, Nginx/Certbot, DNS preflight, port reachability, renewal checks, server-resource monitoring, standalone backup/restore, backup schedules, and audit-safe webhook notifications are implemented. Remaining major work includes SQL-backed backup store integration, external/object backup storage, MFA, expanded recovery testing, and MVP release documentation. See [PROJECT.md](PROJECT.md) and [PLAN.md](PLAN.md) for the full roadmap.
+> Status: **Phases 0–11 foundations implemented and substantially verified** — Authentication/RBAC, durable operations, server bootstrap/provisioning, GitHub/GHCR metadata, typed builds, deployment and rollback, sealed secrets, migration hooks, pre-deployment SQLite backup, Nginx/Certbot, DNS preflight, port reachability, renewal checks, server-resource monitoring, standalone backup/restore, SQL-backed backup persistence, retention policy, and audit-safe webhook notifications are implemented. TOTP primitives, replay protection, recovery-code hashes, and MFA schema foundation are also implemented but login challenge enforcement is not yet complete. Remaining major work includes object-storage upload, notification routing, MFA login integration, expanded recovery testing, and MVP release documentation. See [PROJECT.md](PROJECT.md) and [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Repository Layout
 
@@ -44,10 +44,21 @@ Then visit `http://127.0.0.1:8080/`, `http://127.0.0.1:8080/healthz`, and `http:
 - Backup schedules are application-scoped and support cron expressions, retention counts, encryption requirements, and external destination metadata.
 - Persistent PostgreSQL data and application volumes must be included in control-plane/host disaster-recovery procedures; migration `0010` is the latest embedded schema migration.
 
+## Recovery and Release Checklist
+
+- [ ] Exercise control-plane restart while jobs are Running or Queued.
+- [ ] Exercise agent restart and network interruption with duplicate operation delivery.
+- [ ] Test SSH, UFW, Nginx, and Certbot failure recovery on disposable Ubuntu 24.04 hosts.
+- [ ] Test application rollback and isolated SQLite restore verification.
+- [ ] Test control-plane PostgreSQL backup and restore.
+- [ ] Test agent revocation and server decommission workflows.
+- [ ] Complete end-to-end clean-server onboarding and domain/TLS acceptance.
+- [ ] Complete security review, dependency/image scanning, and pin GitHub Actions before MVP tagging.
+
 ## Known Limitations
 
-- Backup schedule metadata is currently memory-backed until the SQL backup store is wired end-to-end.
-- External object-storage upload and retention pruning require provider-specific implementation.
-- MFA/TOTP is not yet integrated into login sessions.
+- Backup schedules and records have SQL-store support, but scheduling workers and automatic retention pruning still need end-to-end wiring.
+- External object-storage upload requires provider-specific implementation; `s3://` destinations are validated in configuration.
+- MFA/TOTP primitives and schema foundations exist, but login challenge/recovery-session enforcement is not yet integrated.
 - Webhook notifications are implemented as a validated delivery primitive; organization-level notification configuration and scheduler dispatch remain.
 - Destructive/server recovery tests should run only against disposable Ubuntu 24.04 hosts.
