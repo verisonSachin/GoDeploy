@@ -90,8 +90,10 @@ func newDatabaseDependencies(cfg config.ControlPlaneConfig, conn *sql.DB) (appDe
 	if err != nil {
 		return appDependencies{}, err
 	}
+	authSvc := auth.NewService(auth.NewSQLStore(conn), 24*time.Hour)
+	authSvc.SetKeyRing(keyRing)
 	return appDependencies{
-		authSvc:            auth.NewService(auth.NewSQLStore(conn), 24*time.Hour),
+		authSvc:            authSvc,
 		orgSvc:             organizations.NewService(organizations.NewSQLStore(conn)),
 		projectSvc:         projects.NewService(projects.NewSQLStore(conn)),
 		applicationSvc:     applicationSvc,

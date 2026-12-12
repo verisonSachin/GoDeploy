@@ -2,10 +2,12 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/godeploy/godeploy/internal/secrets"
 	"github.com/godeploy/godeploy/pkg/contracts"
 )
 
@@ -25,6 +27,88 @@ func TestPasswordHashingAndVerification(t *testing.T) {
 	ok, err = VerifyPassword("wrong-password-123", hash)
 	if err != nil || ok {
 		t.Fatalf("expected wrong password to fail verification, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMFAEnrollmentConfirm(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(store, time.Hour)
+	keyRing, err := secrets.NewKeyRing(1, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatalf("create keyring failed: %v", err)
+	}
+	svc.SetKeyRing(keyRing)
+	user, err := svc.Register(context.Background(), "enroll@example.com", "Enroll", "very-secure-password")
+	if err != nil {
+		t.Fatalf("register failed: %v", err)
+	}
+	secret, _, err := svc.BeginMFAEnrollment(context.Background(), user.ID)
+	if err != nil {
+		t.Fatalf("begin enrollment failed: %v", err)
+	}
+	code, err := TotpCode(secret, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("generate enrollment code failed: %v", err)
+	}
+	if err := svc.ConfirmMFAEnrollment(context.Background(), user.ID, code); err != nil {
+		t.Fatalf("confirm enrollment failed: %v", err)
+	}
+	enabled, err := store.GetUserByID(context.Background(), user.ID)
+	if err != nil || enabled.TOTPEnrollmentStatus != "enabled" {
+		t.Fatalf("MFA not enabled: user=%+v err=%v", enabled, err)
+	}
+}
+
+func TestMFALoginChallengeDoesNotIssueSession(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(store, time.Hour)
+	u, err := svc.Register(context.Background(), "mfa@example.com", "MFA User", "very-secure-password")
+	if err != nil {
+		t.Fatalf("register failed: %v", err)
+	}
+	secret, err := GenerateTOTPSecret()
+	if err != nil {
+		t.Fatalf("generate TOTP secret failed: %v", err)
+	}
+	keyRing, err := secrets.NewKeyRing(1, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatalf("create keyring failed: %v", err)
+	}
+	envelope, err := keyRing.Encrypt([]byte(secret))
+	if err != nil {
+		t.Fatalf("encrypt TOTP secret failed: %v", err)
+	}
+	envelopeJSON, _ := json.Marshal(envelope)
+	svc.SetKeyRing(keyRing)
+	if err := store.UpdateTOTPEnrollment(context.Background(), u.ID, "enabled", string(envelopeJSON), nil); err != nil {
+		t.Fatalf("enable MFA failed: %v", err)
+	}
+
+	_, _, _, err = svc.Login(context.Background(), u.Email, "very-secure-password", "127.0.0.1", "test")
+	if !errors.Is(err, ErrMFAChallengeRequired) {
+		t.Fatalf("expected MFA challenge required, got %v", err)
+	}
+
+	u, err = store.GetUserByID(context.Background(), u.ID)
+	if err != nil {
+		t.Fatalf("get MFA user failed: %v", err)
+	}
+	challenge, err := svc.BeginMFAChallenge(u, "127.0.0.1", "test")
+	if err != nil {
+		t.Fatalf("begin MFA challenge failed: %v", err)
+	}
+	code, err := TotpCode(secret, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("generate TOTP code failed: %v", err)
+	}
+	_, _, rawToken, err := svc.CompleteMFAChallenge(context.Background(), challenge, code)
+	if err != nil || rawToken == "" {
+		t.Fatalf("complete MFA challenge failed: token=%q err=%v", rawToken, err)
+	}
+
+	_, _, _, err = svc.CompleteMFAChallenge(context.Background(), challenge, code)
+	if !errors.Is(err, ErrMFAChallengeInvalid) {
+		t.Fatalf("expected consumed challenge to fail, got %v", err)
 	}
 }
 

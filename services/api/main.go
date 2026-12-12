@@ -81,8 +81,14 @@ func newDefaultDependencies() appDependencies {
 	if err != nil {
 		panic(fmt.Sprintf("initialize provisioning service: %v", err))
 	}
+	authSvc := auth.NewService(auth.NewMemoryStore(), 24*time.Hour)
+	memoryKeyRing, err := newKeyRing("")
+	if err != nil {
+		panic(fmt.Sprintf("initialize auth keyring: %v", err))
+	}
+	authSvc.SetKeyRing(memoryKeyRing)
 	return appDependencies{
-		authSvc:            auth.NewService(auth.NewMemoryStore(), 24*time.Hour),
+		authSvc:            authSvc,
 		orgSvc:             organizations.NewService(organizations.NewMemoryStore()),
 		projectSvc:         projects.NewService(projects.NewMemoryStore()),
 		auditStore:         auditStore,

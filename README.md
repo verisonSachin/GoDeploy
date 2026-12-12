@@ -2,7 +2,7 @@
 
 Self-hostable web platform for provisioning and managing Ubuntu VPS infrastructure and deploying Go web applications from a single interface.
 
-> Status: **Phases 0–11 foundations implemented and substantially verified** — Authentication/RBAC, durable operations, server bootstrap/provisioning, GitHub/GHCR metadata, typed builds, deployment and rollback, sealed secrets, migration hooks, pre-deployment SQLite backup, Nginx/Certbot, DNS preflight, port reachability, renewal checks, server-resource monitoring, standalone backup/restore, SQL-backed backup persistence, retention policy, and audit-safe webhook notifications are implemented. TOTP primitives, replay protection, recovery-code hashes, and MFA schema foundation are also implemented but login challenge enforcement is not yet complete. Remaining major work includes object-storage upload, notification routing, MFA login integration, expanded recovery testing, and MVP release documentation. See [PROJECT.md](PROJECT.md) and [PLAN.md](PLAN.md) for the full roadmap.
+> Status: **Phases 0–13 foundations implemented and substantially verified** — Authentication/RBAC/MFA, durable operations, server bootstrap/provisioning, GitHub/GHCR metadata, typed builds, deployment and rollback, sealed secrets, migration hooks, pre-deployment SQLite backup, Nginx/Certbot, DNS preflight, port reachability, renewal checks, server-resource monitoring, standalone backup/restore, SQL-backed backup persistence, retention policy, and audit-safe webhook notifications are implemented. Remaining major work includes object-storage upload, notification routing, automatic scheduling/pruning, expanded recovery testing, and MVP release documentation. See [PROJECT.md](PROJECT.md) and [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Repository Layout
 
@@ -59,6 +59,6 @@ Then visit `http://127.0.0.1:8080/`, `http://127.0.0.1:8080/healthz`, and `http:
 
 - Backup schedules and records have SQL-store support, but scheduling workers and automatic retention pruning still need end-to-end wiring.
 - External object-storage upload requires provider-specific implementation; `s3://` destinations are validated in configuration.
-- MFA/TOTP primitives and schema foundations exist, but login challenge/recovery-session enforcement is not yet integrated.
+- MFA/TOTP enrollment, encrypted secret storage, recovery-code hashes, replay protection, and login challenge enforcement are implemented. Automatic external key rotation and advanced recovery workflows remain.
 - Webhook notifications are implemented as a validated delivery primitive; organization-level notification configuration and scheduler dispatch remain.
 - Destructive/server recovery tests should run only against disposable Ubuntu 24.04 hosts.

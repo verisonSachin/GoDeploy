@@ -128,6 +128,9 @@ func NewAPIServer(
 func (s *APIServer) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/mfa/verify", s.handleMFAVerify)
+	mux.HandleFunc("POST /api/v1/auth/mfa/enroll", s.handleMFAEnroll)
+	mux.HandleFunc("POST /api/v1/auth/mfa/confirm", s.handleMFAConfirm)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/auth/sessions", s.handleListSessions)
 	mux.HandleFunc("DELETE /api/v1/auth/sessions/{sessionID}", s.handleRevokeSession)
@@ -301,6 +304,15 @@ func (s *APIServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, sess, rawToken, err := s.authSvc.Login(r.Context(), req.Email, req.Password, clientIP(r), r.UserAgent())
+	if errors.Is(err, auth.ErrMFAChallengeRequired) {
+		challenge, challengeErr := s.authSvc.BeginMFAChallenge(user, clientIP(r), r.UserAgent())
+		if challengeErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to create MFA challenge")
+			return
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"mfa_required": true, "challenge": challenge})
+		return
+	}
 	if err != nil {
 		if fromForm {
 			http.Redirect(w, r, "/login?error=invalid_credentials", http.StatusSeeOther)
@@ -339,6 +351,82 @@ func (s *APIServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"session": sess,
 		"token":   rawToken,
 	})
+}
+
+func (s *APIServer) handleMFAEnroll(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	secret, recoveryCodes, err := s.authSvc.BeginMFAEnrollment(r.Context(), user.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to begin MFA enrollment")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"secret":         secret,
+		"recovery_codes": recoveryCodes,
+		"issuer":         "GoDeploy",
+		"account":        user.Email,
+	})
+}
+
+func (s *APIServer) handleMFAConfirm(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.authSvc.ConfirmMFAEnrollment(r.Context(), user.ID, req.Code); err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid TOTP confirmation code")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mfa_enabled": true})
+}
+
+func (s *APIServer) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
+	if !s.enforceRateLimit(w, r, s.authLimiter, "mfa_verify") {
+		return
+	}
+	var req struct {
+		Challenge string `json:"challenge"`
+		Code      string `json:"code"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	user, sess, rawToken, err := s.authSvc.CompleteMFAChallenge(r.Context(), req.Challenge, req.Code)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid MFA challenge or code")
+		return
+	}
+	orgs, _ := s.orgSvc.ListForUser(r.Context(), user.ID)
+	if len(orgs) > 0 {
+		mem, memErr := s.orgSvc.GetMembership(r.Context(), orgs[0].ID, user.ID)
+		role := contracts.RoleReadOnly
+		if memErr == nil {
+			role = mem.Role
+		}
+		s.recordAudit(r, audit.Event{
+			OrganizationID: orgs[0].ID,
+			ActorUserID:    user.ID,
+			ActorRole:      role,
+			SessionID:      sess.ID,
+			Action:         "auth.mfa.login",
+			ResourceType:   "session",
+			ResourceID:     sess.ID,
+			Outcome:        audit.OutcomeSucceeded,
+		})
+	}
+	s.setSessionCookie(w, rawToken, sess.ExpiresAt)
+	writeJSON(w, http.StatusOK, map[string]any{"user": user, "session": sess, "token": rawToken})
 }
 
 func (s *APIServer) handleLogout(w http.ResponseWriter, r *http.Request) {
