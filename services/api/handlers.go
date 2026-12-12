@@ -18,6 +18,7 @@ import (
 	"github.com/godeploy/godeploy/internal/applications"
 	"github.com/godeploy/godeploy/internal/audit"
 	"github.com/godeploy/godeploy/internal/auth"
+	"github.com/godeploy/godeploy/internal/backups"
 	"github.com/godeploy/godeploy/internal/deployments"
 	"github.com/godeploy/godeploy/internal/logging"
 	"github.com/godeploy/godeploy/internal/operations"
@@ -46,6 +47,7 @@ type APIServer struct {
 	serverSvc        *servers.Service
 	provSvc          *provisioning.Service
 	providerSvc      *providers.Service
+	backupStore      backups.Store
 	authLimiter      *auth.RateLimiter
 	sensitiveLimiter *auth.RateLimiter
 }
@@ -116,6 +118,7 @@ func NewAPIServer(
 		deploymentSvc:    deployments.NewService(deployments.NewMemoryStore()),
 		serverSvc:        serverSvc,
 		provSvc:          provSvc,
+		backupStore:      backups.NewMemoryStore(),
 		authLimiter:      authLimiter,
 		sensitiveLimiter: sensitiveLimiter,
 	}
@@ -151,6 +154,8 @@ func (s *APIServer) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/orgs/{orgID}/applications/{applicationID}/environments/{environment}", s.handleGetApplicationEnvironment)
 	mux.HandleFunc("PUT /api/v1/orgs/{orgID}/applications/{applicationID}/environments/{environment}", s.handleSaveApplicationEnvironment)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/applications/{applicationID}/backups", s.handleCreateApplicationBackup)
+	mux.HandleFunc("PUT /api/v1/orgs/{orgID}/applications/{applicationID}/backup-schedule", s.handleUpsertApplicationBackupSchedule)
+	mux.HandleFunc("GET /api/v1/orgs/{orgID}/applications/{applicationID}/backup-schedule", s.handleGetApplicationBackupSchedule)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/applications/{applicationID}/backups/restore-preview", s.handlePreviewApplicationBackupRestore)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/applications/{applicationID}/backups/restore", s.handleRestoreApplicationBackup)
 	mux.HandleFunc("POST /api/v1/orgs/{orgID}/applications/{applicationID}/deployments", s.handleCreateDeployment)

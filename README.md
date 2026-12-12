@@ -2,7 +2,7 @@
 
 Self-hostable web platform for provisioning and managing Ubuntu VPS infrastructure and deploying Go web applications from a single interface.
 
-> Status: **Phases 0–10 foundations implemented and verified** — Authentication/RBAC, durable operations, server bootstrap/provisioning, GitHub/GHCR metadata, typed builds, deployment and rollback, sealed secrets, migration hooks, pre-deployment SQLite backup, Nginx/Certbot, DNS preflight, port reachability, and renewal checks are implemented. Standalone backup create/restore APIs and agent execution now include isolated restore verification and explicit confirmation. Remaining major work includes persistent backup records/scheduling, external/object backup storage, notifications, MFA, expanded recovery testing, and MVP release documentation. See [PROJECT.md](PROJECT.md) and [PLAN.md](PLAN.md) for the full roadmap.
+> Status: **Phases 0–11 foundations implemented and substantially verified** — Authentication/RBAC, durable operations, server bootstrap/provisioning, GitHub/GHCR metadata, typed builds, deployment and rollback, sealed secrets, migration hooks, pre-deployment SQLite backup, Nginx/Certbot, DNS preflight, port reachability, renewal checks, server-resource monitoring, standalone backup/restore, backup schedules, and audit-safe webhook notifications are implemented. Remaining major work includes SQL-backed backup store integration, external/object backup storage, MFA, expanded recovery testing, and MVP release documentation. See [PROJECT.md](PROJECT.md) and [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Repository Layout
 
@@ -36,3 +36,18 @@ login :
 email: owner@acme.test
 password: owner-secure-pass-1
 Then visit `http://127.0.0.1:8080/`, `http://127.0.0.1:8080/healthz`, and `http://127.0.0.1:8080/readyz`.
+
+## Backup and Restore Safety
+
+- SQLite online backups use the typed `backup.create` agent operation and verify the artifact before reporting success.
+- Application restore previews do not mutate the database. Production restore requires `confirmed: true` and should use `isolated_verify: true` first.
+- Backup schedules are application-scoped and support cron expressions, retention counts, encryption requirements, and external destination metadata.
+- Persistent PostgreSQL data and application volumes must be included in control-plane/host disaster-recovery procedures; migration `0010` is the latest embedded schema migration.
+
+## Known Limitations
+
+- Backup schedule metadata is currently memory-backed until the SQL backup store is wired end-to-end.
+- External object-storage upload and retention pruning require provider-specific implementation.
+- MFA/TOTP is not yet integrated into login sessions.
+- Webhook notifications are implemented as a validated delivery primitive; organization-level notification configuration and scheduler dispatch remain.
+- Destructive/server recovery tests should run only against disposable Ubuntu 24.04 hosts.

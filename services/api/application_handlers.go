@@ -10,6 +10,7 @@ import (
 	"github.com/godeploy/godeploy/internal/applications"
 	"github.com/godeploy/godeploy/internal/audit"
 	"github.com/godeploy/godeploy/internal/auth"
+	"github.com/godeploy/godeploy/internal/backups"
 	"github.com/godeploy/godeploy/internal/operations"
 	"github.com/godeploy/godeploy/pkg/contracts"
 )
@@ -237,6 +238,86 @@ func (s *APIServer) handleSaveApplicationEnvironment(w http.ResponseWriter, r *h
 		Outcome:        audit.OutcomeSucceeded,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"environment": env})
+}
+
+func (s *APIServer) handleUpsertApplicationBackupSchedule(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("orgID")
+	app, err := s.applicationSvc.Get(r.Context(), orgID, r.PathValue("applicationID"))
+	if err != nil {
+		writeApplicationError(w, err)
+		return
+	}
+	actor, ok := s.authorizeOrg(w, r, orgID, auth.PermAppManage, auth.Scope{OrganizationID: orgID, ProjectID: app.ProjectID}, "application.backup.schedule.update", "application", app.ID)
+	if !ok {
+		return
+	}
+	var req struct {
+		CronExpression      string `json:"cron_expression"`
+		SQLitePath          string `json:"sqlite_path"`
+		DestinationPrefix   string `json:"destination_prefix"`
+		ExternalDestination string `json:"external_destination"`
+		RetentionCount      int    `json:"retention_count"`
+		EncryptionRequired  bool   `json:"encryption_required"`
+		Enabled             bool   `json:"enabled"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.SQLitePath == "" {
+		req.SQLitePath = app.BackupSQLitePath
+	}
+	if req.DestinationPrefix == "" {
+		req.DestinationPrefix = app.BackupDestination
+	}
+	if req.RetentionCount == 0 {
+		req.RetentionCount = 14
+	}
+	schedule := backups.Schedule{
+		OrganizationID: orgID, ApplicationID: app.ID,
+		CronExpression: req.CronExpression, SQLitePath: req.SQLitePath,
+		DestinationPrefix: req.DestinationPrefix, ExternalDestination: req.ExternalDestination,
+		RetentionCount: req.RetentionCount, EncryptionRequired: req.EncryptionRequired, Enabled: req.Enabled,
+	}
+	created, err := s.backupStore.UpsertSchedule(r.Context(), schedule)
+	if err != nil {
+		if errors.Is(err, backups.ErrInvalidConfig) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to save backup schedule")
+		return
+	}
+	s.recordAudit(r, audit.Event{
+		OrganizationID: orgID, ProjectID: app.ProjectID, ServerID: app.ServerID,
+		ActorUserID: actor.UserID, ActorRole: actor.Role, SessionID: actor.SessionID,
+		Action: "application.backup.schedule.update", ResourceType: "backup_schedule", ResourceID: created.ID,
+		RedactedParams: map[string]any{"application_id": app.ID, "enabled": created.Enabled, "retention_count": created.RetentionCount},
+		Outcome:        audit.OutcomeSucceeded,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": created})
+}
+
+func (s *APIServer) handleGetApplicationBackupSchedule(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("orgID")
+	app, err := s.applicationSvc.Get(r.Context(), orgID, r.PathValue("applicationID"))
+	if err != nil {
+		writeApplicationError(w, err)
+		return
+	}
+	if _, ok := s.authorizeOrg(w, r, orgID, auth.PermAppView, auth.Scope{OrganizationID: orgID, ProjectID: app.ProjectID}, "application.backup.schedule.get", "backup_schedule", app.ID); !ok {
+		return
+	}
+	schedule, err := s.backupStore.GetSchedule(r.Context(), orgID, app.ID)
+	if errors.Is(err, backups.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "backup schedule not configured")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to get backup schedule")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": schedule})
 }
 
 func (s *APIServer) handleCreateApplicationBackup(w http.ResponseWriter, r *http.Request) {

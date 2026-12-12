@@ -1754,6 +1754,19 @@ func TestPhase9SealedSecretDeliveryAndGitHubPushWebhook(t *testing.T) {
 		t.Fatalf("expected 2 domains on app, got %v", appResp.Application.Domains)
 	}
 
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPut, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/backup-schedule", tok, nil, map[string]any{
+		"cron_expression": "0 2 * * *", "sqlite_path": "/var/lib/p9/app.db",
+		"destination_prefix": "/var/lib/godeploy/backups/p9-app", "retention_count": 14,
+		"encryption_required": true, "enabled": true,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("upsert backup schedule: %d %s", resp.StatusCode, string(body))
+	}
+	resp, body = doHTTPJSON(t, baseClient, http.MethodGet, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/backup-schedule", tok, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get backup schedule: %d %s", resp.StatusCode, string(body))
+	}
+
 	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/backups", tok, nil, map[string]any{
 		"sqlite_path": "/var/lib/p9/app.db",
 	})
