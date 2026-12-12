@@ -8,7 +8,7 @@
   <article class="card">
     <h2>Platform &amp; Agent</h2>
     <p class="metric">{{if .Detail.Server.OSDistro}}{{.Detail.Server.OSDistro}} {{.Detail.Server.OSVersion}}{{else}}Pending{{end}}</p>
-    <p class="desc">Arch: {{if .Detail.Server.Arch}}{{.Detail.Server.Arch}}{{else}}unknown{{end}} · Agent: {{if .Detail.Server.AgentVersion}}{{.Detail.Server.AgentVersion}}{{else}}not enrolled{{end}}</p>
+    <p class="desc">Arch: {{if .Detail.Server.Arch}}{{.Detail.Server.Arch}}{{else}}unknown{{end}} · Agent: {{if .Detail.Server.AgentVersion}}{{.Detail.Server.AgentVersion}}{{else}}not enrolled{{end}} · Heartbeat: {{if .Detail.Server.LastHeartbeatAt}}{{.Detail.Server.LastHeartbeatAt}}{{else}}unknown{{end}}</p>
   </article>
   <article class="card">
     <h2>SSH Keys &amp; Policy</h2>
@@ -18,8 +18,25 @@
   <article class="card">
     <h2>Docker Engine</h2>
     <p class="metric">{{if .Detail.DesiredDocker.Installed}}Configured{{else}}Not Configured{{end}}</p>
-    <p class="desc">Observed: {{if .Detail.ObservedDocker.Installed}}Installed ({{.Detail.ObservedDocker.EngineVersion}}){{else}}Pending inspection{{end}} · Log rotation: {{if .Detail.DesiredDocker.LogRotationConfigured}}{{.Detail.DesiredDocker.LogMaxSize}} / {{.Detail.DesiredDocker.LogMaxFile}} files{{else}}disabled{{end}}</p>
+    <p class="desc">Observed: {{if .Detail.ObservedDocker.Installed}}Installed ({{.Detail.ObservedDocker.EngineVersion}}){{else}}Pending inspection{{end}} · Daemon: {{if .Detail.ObservedDocker.DaemonRunning}}running{{else}}unknown{{end}} · Containers: {{.Detail.ObservedDocker.ContainerCount}} · Log rotation: {{if .Detail.DesiredDocker.LogRotationConfigured}}{{.Detail.DesiredDocker.LogMaxSize}} / {{.Detail.DesiredDocker.LogMaxFile}} files{{else}}disabled{{end}}</p>
   </article>
+</div>
+
+<div class="panel">
+  <h3>Server Resources &amp; Disk Safety</h3>
+  {{if or .Detail.Server.CPUCores .Detail.Server.MemoryBytes .Detail.Server.DiskTotalBytes}}
+  <p class="desc">
+    <strong>CPU Cores:</strong> {{if .Detail.Server.CPUCores}}{{.Detail.Server.CPUCores}}{{else}}unknown{{end}} ·
+    <strong>Memory:</strong> {{.Detail.Server.MemoryBytes}} bytes ·
+    <strong>Disk Total:</strong> {{.Detail.Server.DiskTotalBytes}} bytes ·
+    <strong>Disk Free:</strong> {{.Detail.Server.DiskFreeBytes}} bytes
+  </p>
+  {{else}}
+  <p class="desc">No resource telemetry reported by the agent yet.</p>
+  {{end}}
+  {{if and .Detail.Server.DiskTotalBytes .Detail.Server.DiskFreeBytes}}
+    {{if lt .Detail.Server.DiskFreeBytes 10737418240}}<p class="desc" style="color:#fca5a5;"><strong>Low disk warning:</strong> less than 10 GB remains. Stop cleanup and back up persistent data before pruning Docker volumes.</p>{{end}}
+  {{end}}
 </div>
 
 <div class="panel">

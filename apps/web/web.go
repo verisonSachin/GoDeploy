@@ -131,6 +131,10 @@ type ServerSummaryView struct {
 	Arch            string
 	AgentVersion    string
 	LastHeartbeatAt string
+	CPUCores        int
+	MemoryBytes     int64
+	DiskTotalBytes  int64
+	DiskFreeBytes   int64
 }
 
 // SSHKeySummaryView displays public SSH key metadata without any secret material.

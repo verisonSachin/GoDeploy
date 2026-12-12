@@ -147,6 +147,8 @@ func NewWithDependenciesAndKey(j *state.Journal, runner adapters.CommandRunner, 
 	registerAdapter(contracts.OpCertificateRenewTest, prov.CertificateRenewTest)
 	registerAdapter(contracts.OpApplicationDeploy, prov.ApplicationDeploy)
 	registerAdapter(contracts.OpApplicationRollback, prov.ApplicationRollback)
+	registerAdapter(contracts.OpBackupCreate, prov.BackupCreate)
+	registerAdapter(contracts.OpBackupRestore, prov.BackupRestore)
 
 	return e
 }

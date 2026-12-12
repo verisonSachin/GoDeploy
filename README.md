@@ -2,7 +2,7 @@
 
 Self-hostable web platform for provisioning and managing Ubuntu VPS infrastructure and deploying Go web applications from a single interface.
 
-> Status: **Phase 9 deployment lifecycle in progress; Phase 10 started** — Phase 9 has deployment records, scoped deploy/rollback APIs, digest-pinned Compose execution, health verification, and rollback without volume deletion. Phase 10 now has a server-detail DNS preflight UI that displays required A/AAAA records and compares resolved addresses with the managed server. Application editing, encrypted secret delivery, pre-deployment backups, migration hooks, Git-push automation, app-associated multi-domain management, port reachability checks, and renewal-timer verification remain. See [PROJECT.md](PROJECT.md) and [PLAN.md](PLAN.md) for the full roadmap.
+> Status: **Phases 0–10 foundations implemented and verified** — Authentication/RBAC, durable operations, server bootstrap/provisioning, GitHub/GHCR metadata, typed builds, deployment and rollback, sealed secrets, migration hooks, pre-deployment SQLite backup, Nginx/Certbot, DNS preflight, port reachability, and renewal checks are implemented. Standalone backup create/restore APIs and agent execution now include isolated restore verification and explicit confirmation. Remaining major work includes persistent backup records/scheduling, external/object backup storage, notifications, MFA, expanded recovery testing, and MVP release documentation. See [PROJECT.md](PROJECT.md) and [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Repository Layout
 

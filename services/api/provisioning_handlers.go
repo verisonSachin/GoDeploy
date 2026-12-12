@@ -680,6 +680,10 @@ func toServerSummaryView(srv servers.Server) web.ServerSummaryView {
 		Arch:            srv.Arch,
 		AgentVersion:    srv.AgentVersion,
 		LastHeartbeatAt: hb,
+		CPUCores:        srv.CPUCores,
+		MemoryBytes:     srv.MemoryBytes,
+		DiskTotalBytes:  srv.DiskTotalBytes,
+		DiskFreeBytes:   srv.DiskFreeBytes,
 	}
 }
 

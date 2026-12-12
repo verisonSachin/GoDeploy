@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/godeploy/godeploy/pkg/contracts"
 )
@@ -343,11 +344,24 @@ func (m *MemFileSystem) Remove(path string) error {
 func (m *MemFileSystem) Stat(path string) (os.FileInfo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if _, ok := m.Files[path]; ok {
-		return nil, nil
+	if data, ok := m.Files[path]; ok {
+		return memFileInfo{name: filepath.Base(path), size: int64(len(data)), mode: m.Perms[path]}, nil
 	}
-	if _, ok := m.Dirs[path]; ok {
-		return nil, nil
+	if mode, ok := m.Dirs[path]; ok {
+		return memFileInfo{name: filepath.Base(path), mode: mode | os.ModeDir | 0o111}, nil
 	}
 	return nil, os.ErrNotExist
 }
+
+type memFileInfo struct {
+	name string
+	size int64
+	mode os.FileMode
+}
+
+func (i memFileInfo) Name() string       { return i.name }
+func (i memFileInfo) Size() int64        { return i.size }
+func (i memFileInfo) Mode() os.FileMode  { return i.mode }
+func (i memFileInfo) ModTime() time.Time { return time.Time{} }
+func (i memFileInfo) IsDir() bool        { return i.mode.IsDir() }
+func (i memFileInfo) Sys() any           { return nil }

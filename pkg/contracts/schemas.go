@@ -207,6 +207,7 @@ type BackupRestorePayload struct {
 	BackupID       string `json:"backup_id"`
 	ApplicationID  string `json:"application_id"`
 	SQLitePath     string `json:"sqlite_path"`
+	BackupPath     string `json:"backup_path"`
 	Confirmed      bool   `json:"confirmed"`
 	IsolatedVerify bool   `json:"isolated_verify"`
 }
@@ -871,6 +872,9 @@ func (p BackupRestorePayload) validate() error {
 		return err
 	}
 	if err := validateSafeAbsPath(p.SQLitePath, "sqlite_path"); err != nil {
+		return err
+	}
+	if err := validateSafeDestination(p.BackupPath); err != nil {
 		return err
 	}
 	if !p.Confirmed {

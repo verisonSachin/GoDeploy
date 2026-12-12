@@ -541,3 +541,54 @@ func TestCertbotIssueStagingErrorMappingAndRenewDryRun(t *testing.T) {
 	}
 	assertNoShellCalls(t, runner.Calls)
 }
+
+func TestBackupCreateAndRestoreAdapter(t *testing.T) {
+	runner := NewFakeCommandRunner()
+	fs := NewMemFileSystem()
+	prov := NewProvisioner(runner, fs)
+
+	runner.Handlers["sqlite3"] = func(_ context.Context, args []string) CommandResult {
+		for _, arg := range args {
+			if strings.HasPrefix(arg, ".backup ") {
+				_ = fs.WriteFileAtomic(strings.TrimPrefix(arg, ".backup "), []byte("sqlite-backup"), 0o600)
+			}
+		}
+		return CommandResult{Stdout: "ok", ExitCode: 0}
+	}
+
+	createEnv := makeEnvelope(contracts.OpBackupCreate, contracts.BackupCreatePayload{
+		ApplicationID: "app-1",
+		SQLitePath:    "/var/lib/godeploy/app-1/app.db",
+		Destination:   "/var/lib/godeploy/backups/app-1/bak-1.db",
+	})
+	createRes, err := prov.BackupCreate(context.Background(), createEnv, Hooks{})
+	if err != nil || createRes.State != contracts.JobStateSucceeded {
+		t.Fatalf("BackupCreate failed: res=%+v err=%v", createRes, err)
+	}
+
+	restoreEnv := makeEnvelope(contracts.OpBackupRestore, contracts.BackupRestorePayload{
+		BackupID:       "bak-1",
+		ApplicationID:  "app-1",
+		SQLitePath:     "/var/lib/godeploy/app-1/app.db",
+		BackupPath:     "/var/lib/godeploy/backups/app-1/bak-1.db",
+		Confirmed:      true,
+		IsolatedVerify: true,
+	})
+	restoreRes, err := prov.BackupRestore(context.Background(), restoreEnv, Hooks{})
+	if err != nil || restoreRes.State != contracts.JobStateSucceeded {
+		t.Fatalf("BackupRestore failed: res=%+v err=%v", restoreRes, err)
+	}
+
+	restoreEnv.Payload, _ = json.Marshal(contracts.BackupRestorePayload{
+		BackupID:      "bak-1",
+		ApplicationID: "app-1",
+		SQLitePath:    "/var/lib/godeploy/app-1/app.db",
+		BackupPath:    "/var/lib/godeploy/backups/app-1/bak-1.db",
+		Confirmed:     false,
+	})
+	unconfirmed, err := prov.BackupRestore(context.Background(), restoreEnv, Hooks{})
+	if err == nil || unconfirmed.ErrorCode != "invalid_payload" {
+		t.Fatalf("expected invalid_payload for unconfirmed restore, got res=%+v err=%v", unconfirmed, err)
+	}
+	assertNoShellCalls(t, runner.Calls)
+}

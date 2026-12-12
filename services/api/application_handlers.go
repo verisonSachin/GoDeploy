@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/godeploy/godeploy/internal/applications"
 	"github.com/godeploy/godeploy/internal/audit"
 	"github.com/godeploy/godeploy/internal/auth"
+	"github.com/godeploy/godeploy/internal/operations"
 	"github.com/godeploy/godeploy/pkg/contracts"
 )
 
@@ -233,6 +237,158 @@ func (s *APIServer) handleSaveApplicationEnvironment(w http.ResponseWriter, r *h
 		Outcome:        audit.OutcomeSucceeded,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"environment": env})
+}
+
+func (s *APIServer) handleCreateApplicationBackup(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("orgID")
+	app, err := s.applicationSvc.Get(r.Context(), orgID, r.PathValue("applicationID"))
+	if err != nil {
+		writeApplicationError(w, err)
+		return
+	}
+	actor, ok := s.authorizeOrg(w, r, orgID, auth.PermAppManage, auth.Scope{OrganizationID: orgID, ProjectID: app.ProjectID}, "application.backup.create", "application", app.ID)
+	if !ok {
+		return
+	}
+
+	var req struct {
+		SQLitePath  string `json:"sqlite_path"`
+		Destination string `json:"destination"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.SQLitePath == "" {
+		req.SQLitePath = app.BackupSQLitePath
+	}
+	if req.SQLitePath == "" {
+		writeError(w, http.StatusBadRequest, "sqlite_path is required")
+		return
+	}
+	backupID := "bak-" + app.ID + "-" + fmt.Sprintf("%d", time.Now().Unix())
+	if req.Destination == "" {
+		req.Destination = fmt.Sprintf("/var/lib/godeploy/backups/%s/%s.db", app.ID, backupID)
+	}
+	payload := contracts.BackupCreatePayload{ApplicationID: app.ID, SQLitePath: req.SQLitePath, Destination: req.Destination}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encode backup payload")
+		return
+	}
+	if err := contracts.ValidatePayload(contracts.OpBackupCreate, raw); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op, _, err := s.opsEngine.Enqueue(r.Context(), operations.CreateRequest{
+		OrganizationID: orgID, ProjectID: app.ProjectID, ServerID: app.ServerID,
+		ResourceLockKey:    "server:" + app.ServerID,
+		Type:               contracts.OpBackupCreate,
+		IdempotencyKey:     "backup-create:" + backupID,
+		TimeoutSeconds:     900,
+		ActorRole:          actor.Role,
+		Payload:            raw,
+		ParamsForRedaction: map[string]any{"application_id": app.ID, "backup_id": backupID},
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"backup_id": backupID, "operation": op})
+}
+
+func (s *APIServer) handlePreviewApplicationBackupRestore(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("orgID")
+	app, err := s.applicationSvc.Get(r.Context(), orgID, r.PathValue("applicationID"))
+	if err != nil {
+		writeApplicationError(w, err)
+		return
+	}
+	if _, ok := s.authorizeOrg(w, r, orgID, auth.PermAppManage, auth.Scope{OrganizationID: orgID, ProjectID: app.ProjectID}, "application.backup.restore_preview", "application", app.ID); !ok {
+		return
+	}
+
+	var req struct {
+		BackupID   string `json:"backup_id"`
+		BackupPath string `json:"backup_path"`
+		SQLitePath string `json:"sqlite_path"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.SQLitePath == "" {
+		req.SQLitePath = app.BackupSQLitePath
+	}
+	payload := contracts.BackupRestorePayload{BackupID: req.BackupID, ApplicationID: app.ID, SQLitePath: req.SQLitePath, BackupPath: req.BackupPath, Confirmed: true, IsolatedVerify: true}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encode restore preview")
+		return
+	}
+	if err := contracts.ValidatePayload(contracts.OpBackupRestore, raw); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"preview": payload, "confirmation_required": true, "impact": "Restore replaces the application SQLite database; create a backup first unless the artifact is already verified."})
+}
+
+func (s *APIServer) handleRestoreApplicationBackup(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("orgID")
+	app, err := s.applicationSvc.Get(r.Context(), orgID, r.PathValue("applicationID"))
+	if err != nil {
+		writeApplicationError(w, err)
+		return
+	}
+	actor, ok := s.authorizeOrg(w, r, orgID, auth.PermAppManage, auth.Scope{OrganizationID: orgID, ProjectID: app.ProjectID}, "application.backup.restore", "application", app.ID)
+	if !ok {
+		return
+	}
+
+	var req struct {
+		BackupID       string `json:"backup_id"`
+		BackupPath     string `json:"backup_path"`
+		SQLitePath     string `json:"sqlite_path"`
+		Confirmed      bool   `json:"confirmed"`
+		IsolatedVerify bool   `json:"isolated_verify"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !req.Confirmed {
+		writeError(w, http.StatusConflict, "explicit confirmed=true is required")
+		return
+	}
+	if req.SQLitePath == "" {
+		req.SQLitePath = app.BackupSQLitePath
+	}
+	payload := contracts.BackupRestorePayload{BackupID: req.BackupID, ApplicationID: app.ID, SQLitePath: req.SQLitePath, BackupPath: req.BackupPath, Confirmed: true, IsolatedVerify: req.IsolatedVerify}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encode restore payload")
+		return
+	}
+	if err := contracts.ValidatePayload(contracts.OpBackupRestore, raw); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	op, _, err := s.opsEngine.Enqueue(r.Context(), operations.CreateRequest{
+		OrganizationID: orgID, ProjectID: app.ProjectID, ServerID: app.ServerID,
+		ResourceLockKey:    "server:" + app.ServerID,
+		Type:               contracts.OpBackupRestore,
+		IdempotencyKey:     "backup-restore:" + req.BackupID + ":" + fmt.Sprintf("%d", time.Now().Unix()),
+		TimeoutSeconds:     900,
+		ConfirmationID:     req.BackupID,
+		ActorRole:          actor.Role,
+		Payload:            raw,
+		ParamsForRedaction: map[string]any{"application_id": app.ID, "backup_id": req.BackupID},
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation": op})
 }
 
 func (s *APIServer) handleUpdateApplicationDomains(w http.ResponseWriter, r *http.Request) {

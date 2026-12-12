@@ -259,6 +259,83 @@ func commandFailure(env contracts.OperationEnvelope, code, summary string, exitC
 	return failedResult(env, code, summary, exitCode, err)
 }
 
+func (p *Provisioner) BackupCreate(ctx context.Context, env contracts.OperationEnvelope, hooks Hooks) (contracts.OperationResult, error) {
+	payload, err := decodePayload[contracts.BackupCreatePayload](contracts.OpBackupCreate, env.Payload)
+	if err != nil {
+		return failedResult(env, "invalid_payload", "invalid SQLite backup payload", 1, err)
+	}
+
+	if err := p.fs.MkdirAll(path.Dir(payload.Destination), 0o700); err != nil {
+		return failedResult(env, "backup_directory_failed", "could not create SQLite backup directory", 1, err)
+	}
+
+	hooks.progress("backup", "creating verified SQLite online backup", 10)
+	_, _, code, err := p.runChecked(ctx, hooks, "sqlite3", payload.SQLitePath, ".backup "+payload.Destination)
+	if err != nil || code != 0 {
+		if err == nil {
+			err = fmt.Errorf("sqlite3 backup exited with code %d", code)
+		}
+		return failedResult(env, "backup_failed", "SQLite backup failed", code, err)
+	}
+
+	stat, err := p.fs.Stat(payload.Destination)
+	if err != nil || stat == nil || stat.Size() <= 0 {
+		if err == nil {
+			err = fmt.Errorf("backup artifact is missing or empty")
+		}
+		return failedResult(env, "backup_verification_failed", "SQLite backup verification failed", 1, err)
+	}
+
+	hooks.progress("verify", "verifying SQLite backup integrity", 90)
+	_, _, code, err = p.runChecked(ctx, hooks, "sqlite3", payload.Destination, "PRAGMA integrity_check;")
+	if err != nil || code != 0 {
+		if err == nil {
+			err = fmt.Errorf("sqlite3 integrity check exited with code %d", code)
+		}
+		return failedResult(env, "backup_verification_failed", "SQLite backup verification failed", code, err)
+	}
+
+	return succeededResult(env, "SQLite backup created and verified"), nil
+}
+
+func (p *Provisioner) BackupRestore(ctx context.Context, env contracts.OperationEnvelope, hooks Hooks) (contracts.OperationResult, error) {
+	payload, err := decodePayload[contracts.BackupRestorePayload](contracts.OpBackupRestore, env.Payload)
+	if err != nil {
+		return failedResult(env, "invalid_payload", "invalid SQLite restore payload", 1, err)
+	}
+	if !payload.Confirmed {
+		return failedResult(env, "confirmation_required", "explicit restore confirmation is required", 1, fmt.Errorf("confirmed must be true"))
+	}
+
+	backupPath := payload.BackupPath
+	if payload.IsolatedVerify {
+		hooks.progress("verify", "verifying backup in isolated location", 20)
+		isolated := "/var/lib/godeploy/restore-verify/" + payload.BackupID + ".db"
+		if err := p.fs.MkdirAll(path.Dir(isolated), 0o700); err != nil {
+			return failedResult(env, "restore_verify_failed", "could not prepare isolated restore verification", 1, err)
+		}
+		_, _, code, err := p.runChecked(ctx, hooks, "sqlite3", backupPath, ".backup "+isolated)
+		if err != nil || code != 0 {
+			if err == nil {
+				err = fmt.Errorf("isolated restore verification exited with code %d", code)
+			}
+			return failedResult(env, "restore_verify_failed", "isolated restore verification failed", code, err)
+		}
+		backupPath = isolated
+	}
+
+	hooks.progress("restore", "restoring SQLite database", 50)
+	_, _, code, err := p.runChecked(ctx, hooks, "sqlite3", payload.SQLitePath, ".restore "+backupPath)
+	if err != nil || code != 0 {
+		if err == nil {
+			err = fmt.Errorf("sqlite3 restore exited with code %d", code)
+		}
+		return failedResult(env, "restore_failed", "SQLite restore failed", code, err)
+	}
+
+	return succeededResult(env, "SQLite backup restored successfully"), nil
+}
+
 func (p *Provisioner) runPreDeployBackup(ctx context.Context, hooks Hooks, payload contracts.ApplicationDeployPayload) error {
 	hooks.progress("backup", "creating pre-deployment SQLite online backup", 5)
 	dest := strings.TrimSpace(payload.BackupDestination)

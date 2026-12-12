@@ -1661,8 +1661,8 @@ func TestPhase9SealedSecretDeliveryAndGitHubPushWebhook(t *testing.T) {
 		t.Fatal(err)
 	}
 	router, err := buildRouter(cfg, logger, appDependencies{
-		authSvc: auth.NewService(auth.NewMemoryStore(), 24*time.Hour),
-		orgSvc: organizations.NewService(organizations.NewMemoryStore()),
+		authSvc:    auth.NewService(auth.NewMemoryStore(), 24*time.Hour),
+		orgSvc:     organizations.NewService(organizations.NewMemoryStore()),
 		projectSvc: projects.NewService(projects.NewMemoryStore()),
 		auditStore: auditStore, opsEngine: opsEngine, serverSvc: serverSvc, bootstrapTransport: transport,
 	})
@@ -1752,6 +1752,34 @@ func TestPhase9SealedSecretDeliveryAndGitHubPushWebhook(t *testing.T) {
 	appID := appResp.Application.ID
 	if len(appResp.Application.Domains) != 2 {
 		t.Fatalf("expected 2 domains on app, got %v", appResp.Application.Domains)
+	}
+
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/backups", tok, nil, map[string]any{
+		"sqlite_path": "/var/lib/p9/app.db",
+	})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("create application backup: %d %s", resp.StatusCode, string(body))
+	}
+
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/backups/restore-preview", tok, nil, map[string]any{
+		"backup_id": "bak-p9-1", "backup_path": "/var/lib/godeploy/backups/p9-app/bak-p9-1.db",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("restore preview: %d %s", resp.StatusCode, string(body))
+	}
+
+	resp, _ = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/backups/restore", tok, nil, map[string]any{
+		"backup_id": "bak-p9-1", "backup_path": "/var/lib/godeploy/backups/p9-app/bak-p9-1.db", "confirmed": false,
+	})
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected unconfirmed restore conflict, got %d", resp.StatusCode)
+	}
+
+	resp, body = doHTTPJSON(t, baseClient, http.MethodPost, ts.URL+"/api/v1/orgs/"+orgID+"/applications/"+appID+"/backups/restore", tok, nil, map[string]any{
+		"backup_id": "bak-p9-1", "backup_path": "/var/lib/godeploy/backups/p9-app/bak-p9-1.db", "confirmed": true, "isolated_verify": true,
+	})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("confirmed restore: %d %s", resp.StatusCode, string(body))
 	}
 
 	// Connect GitHub + send signed push webhook
